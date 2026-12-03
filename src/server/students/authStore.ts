@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {
   getDataDir,
-  markStudentDeletedInSupabase,
+  markStudentDeletedInCloud,
   notifyDataFileChanged,
   registerDataCacheReset,
 } from '../storage/dataDir.ts';
@@ -1328,7 +1328,7 @@ export async function deleteStudentAccountById(userId: string): Promise<boolean>
     return state.students.length < before;
   });
   if (deleted) {
-    void markStudentDeletedInSupabase(clean);
+    void markStudentDeletedInCloud(clean);
   }
   return deleted;
 }

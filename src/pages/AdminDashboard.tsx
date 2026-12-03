@@ -260,11 +260,17 @@ export default function AdminDashboard() {
     fromTarget?: string;
     previewCode?: string | null;
   } | null>(null);
-  const [supabaseStatus, setSupabaseStatus] = useState<{
+  const [cloudStorageStatus, setCloudStorageStatus] = useState<{
     configured: boolean;
     hydrated: boolean;
+    providerLabel: string;
     lastSyncError: string | null;
-  }>({ configured: false, hydrated: false, lastSyncError: null });
+  }>({
+    configured: false,
+    hydrated: false,
+    providerLabel: 'Local Disk Storage',
+    lastSyncError: null,
+  });
   const [adminAccessControl, setAdminAccessControl] = useState<{
     primaryEmail: string;
     approvedEmails: string[];
@@ -590,11 +596,12 @@ export default function AdminDashboard() {
             smsSource: senderData.sender.smsSource || 'NONE',
           }));
         }
-        if (senderData.supabase) {
-          setSupabaseStatus({
-            configured: Boolean(senderData.supabase.configured),
-            hydrated: Boolean(senderData.supabase.hydrated),
-            lastSyncError: senderData.supabase.lastSyncError || null,
+        if (senderData.cloudStorage) {
+          setCloudStorageStatus({
+            configured: Boolean(senderData.cloudStorage.configured),
+            hydrated: Boolean(senderData.cloudStorage.hydrated),
+            providerLabel: senderData.cloudStorage.providerLabel || 'Vercel Storage',
+            lastSyncError: senderData.cloudStorage.lastSyncError || null,
           });
         }
       }
@@ -2076,11 +2083,12 @@ export default function AdminDashboard() {
           smsSource: data.sender.smsSource || 'NONE',
         }));
       }
-      if (data.supabase) {
-        setSupabaseStatus({
-          configured: Boolean(data.supabase.configured),
-          hydrated: Boolean(data.supabase.hydrated),
-          lastSyncError: data.supabase.lastSyncError || null,
+      if (data.cloudStorage) {
+        setCloudStorageStatus({
+          configured: Boolean(data.cloudStorage.configured),
+          hydrated: Boolean(data.cloudStorage.hydrated),
+          providerLabel: data.cloudStorage.providerLabel || 'Vercel Storage',
+          lastSyncError: data.cloudStorage.lastSyncError || null,
         });
       }
       showToast('Fixed OTP Sender (Email & Phone) সেটিংস ও গেটওয়ে সংরক্ষিত হয়েছে।');
@@ -5790,23 +5798,23 @@ export default function AdminDashboard() {
                           </div>
                           <span
                             className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-[10px] font-black uppercase tracking-wider shrink-0 ${
-                              supabaseStatus.configured
+                              cloudStorageStatus.configured
                                 ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
                                 : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
                             }`}
                           >
                             <Database className="w-3.5 h-3.5" />
-                            {supabaseStatus.configured
-                              ? supabaseStatus.hydrated
-                                ? 'Supabase Student & Config Sync Active'
-                                : 'Supabase Connecting...'
-                              : 'Local Storage (Connect Supabase in .env)'}
+                            {cloudStorageStatus.configured
+                              ? cloudStorageStatus.hydrated
+                                ? `${cloudStorageStatus.providerLabel} Active`
+                                : `${cloudStorageStatus.providerLabel} Connecting...`
+                              : 'Local Storage (Connect Vercel Blob or KV)'}
                           </span>
                         </div>
 
-                        {supabaseStatus.lastSyncError && (
+                        {cloudStorageStatus.lastSyncError && (
                           <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-xs font-bold text-amber-800 dark:text-amber-300">
-                            Supabase Sync Notice: {supabaseStatus.lastSyncError}
+                            Cloud Storage Sync Notice: {cloudStorageStatus.lastSyncError}
                           </div>
                         )}
 

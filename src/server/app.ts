@@ -10,7 +10,13 @@ import { createStudentAuthRouter } from "./students/authRoutes.ts";
 import { createNotificationsRouter } from "./notifications/routes.ts";
 import { createRoutinesRouter } from "./routines/routes.ts";
 import { expireDueEnrollmentsBatch } from "./access/accessGuard.ts";
-import { getSupabaseSyncStatus, hydrateAllFromSupabase } from "./storage/dataDir.ts";
+import {
+  flushCloudSyncNow,
+  getCloudSyncStatus,
+  hasPendingCloudSync,
+  hydrateAllFromCloud,
+  isServerlessRuntime,
+} from "./storage/dataDir.ts";
 
 function isAuthorizedCronRequest(req: express.Request): boolean {
   const configuredSecret = process.env.CRON_SECRET?.trim();
@@ -36,15 +42,54 @@ export function createApiApp(): express.Express {
 
   app.set("trust proxy", 1);
 
-  // Ensure Supabase data hydration has completed before serving API routes
+  // Ensure Vercel cloud data hydration has completed before serving API routes
   app.use("/api", async (_req, _res, next) => {
     try {
-      await hydrateAllFromSupabase();
+      await hydrateAllFromCloud();
     } catch {
-      // non-fatal; routes fall back to local .data
+      // non-fatal; routes fall back to local dataDir
     }
     next();
   });
+
+  // On Vercel serverless, flush pending mutations to Vercel KV/Blob BEFORE finalizing HTTP responses
+  if (isServerlessRuntime()) {
+    app.use("/api", (req, res, next) => {
+      const method = req.method.toUpperCase();
+      if (!["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+        return next();
+      }
+      const origJson = res.json.bind(res);
+      const origSend = res.send.bind(res);
+      let flushed = false;
+
+      res.json = ((body?: any) => {
+        if (!flushed && hasPendingCloudSync()) {
+          flushed = true;
+          void flushCloudSyncNow()
+            .catch(() => undefined)
+            .finally(() => origJson(body));
+          return res;
+        }
+        flushed = true;
+        return origJson(body);
+      }) as any;
+
+      res.send = ((body?: any) => {
+        if (!flushed && hasPendingCloudSync()) {
+          flushed = true;
+          void flushCloudSyncNow()
+            .catch(() => undefined)
+            .finally(() => origSend(body));
+          return res;
+        }
+        flushed = true;
+        return origSend(body);
+      }) as any;
+
+      next();
+    });
+  }
 
   // Gzip/deflate compression for fast exam/course JSON delivery (skip video range streams)
   app.use(
@@ -65,7 +110,7 @@ export function createApiApp(): express.Express {
     res.json({
       status: "ok",
       message: "Unknown Of Physics API is running",
-      supabase: getSupabaseSyncStatus(),
+      cloudStorage: getCloudSyncStatus(),
     });
   });
 
@@ -75,6 +120,9 @@ export function createApiApp(): express.Express {
     }
     try {
       const result = await expireDueEnrollmentsBatch();
+      if (hasPendingCloudSync()) {
+        await flushCloudSyncNow();
+      }
       return res
         .setHeader("Cache-Control", "no-store, private")
         .json({ ok: true, ...result });

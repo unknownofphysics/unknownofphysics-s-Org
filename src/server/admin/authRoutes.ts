@@ -41,7 +41,7 @@ import {
   saveOtpSenderConfig,
   validatePublicWebhookUrl,
 } from '../otp/senderConfig.ts';
-import { flushSupabaseSyncNow, getSupabaseSyncStatus } from '../storage/dataDir.ts';
+import { flushCloudSyncNow, getCloudSyncStatus } from '../storage/dataDir.ts';
 import { toPublicStudentUser, verifyStudentQrTokenAndLookup } from '../students/authStore.ts';
 import { getCourseFromCatalog, getUserEnrollments } from '../payments/store.ts';
 
@@ -745,12 +745,12 @@ export function createAdminAuthRouter() {
     });
   });
 
-  // Fixed Email & Phone OTP Sender Configuration (persisted in Supabase uop_app_state)
+  // Fixed Email & Phone OTP Sender Configuration (persisted in Vercel KV / Blob)
   router.get('/otp-sender', requireFullAdminAuth, (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store, private');
     return res.json({
       sender: getPublicOtpSenderSummary(),
-      supabase: getSupabaseSyncStatus(),
+      cloudStorage: getCloudSyncStatus(),
     });
   });
 
@@ -817,13 +817,13 @@ export function createAdminAuthRouter() {
       };
 
       saveOtpSenderConfig(nextCfg);
-      await flushSupabaseSyncNow();
+      await flushCloudSyncNow();
 
       res.setHeader('Cache-Control', 'no-store, private');
       return res.json({
         saved: true,
         sender: getPublicOtpSenderSummary(),
-        supabase: getSupabaseSyncStatus(),
+        cloudStorage: getCloudSyncStatus(),
       });
     } catch (err: any) {
       console.error('[OTP Sender Update Error]', err);

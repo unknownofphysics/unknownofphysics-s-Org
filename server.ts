@@ -5,12 +5,12 @@ import { createApiApp } from "./src/server/app.ts";
 import { flushExamsToDiskSync } from "./src/server/exams/store.ts";
 import { flushPaymentsToDiskSync } from "./src/server/payments/store.ts";
 import {
-  flushSupabaseSyncNow,
-  hydrateAllFromSupabase,
+  flushCloudSyncNow,
+  hydrateAllFromCloud,
 } from "./src/server/storage/dataDir.ts";
 
 async function startServer() {
-  await hydrateAllFromSupabase();
+  await hydrateAllFromCloud();
   const app = createApiApp();
   const PORT = Number(process.env.PORT) || 3000;
 
@@ -61,7 +61,7 @@ async function startServer() {
       flushExamsToDiskSync();
       flushPaymentsToDiskSync();
       try {
-        await flushSupabaseSyncNow();
+        await flushCloudSyncNow();
       } catch {
         // ignore
       }
