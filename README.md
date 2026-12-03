@@ -1,11 +1,14 @@
-<div align="center">
+# Unknown of Physics (UOP) — Course Platform
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+## Run Locally & Deploy with Supabase
 
-  <h1>Built with AI Studio</h2>
+**Prerequisites:** Node.js 20+
 
-  <p>The fastest path from prompt to production with Gemini.</p>
-
-  <a href="https://aistudio.google.com/apps">Start building</a>
-
-</div>
+1. Install dependencies:
+   `npm install`
+2. Copy `.env.example` to `.env` and fill in your Supabase credentials (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`) and optional SMTP credentials (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`).
+3. Run the SQL schema in `supabase/schema.sql` inside your Supabase SQL Editor.
+4. Start the development server:
+   `npm run dev`
+5. Build and run in production:
+   `npm run build && npm start`

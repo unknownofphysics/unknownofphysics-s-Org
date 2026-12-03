@@ -1,0 +1,233 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum PaymentGateway {
+  BKASH
+  SSLCOMMERZ
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  CANCELLED
+  REFUNDED
+}
+
+enum EnrollmentStatus {
+  ACTIVE
+  EXPIRED
+  REFUNDED
+  REVOKED
+}
+
+enum ExamMode {
+  LIVE
+  PRACTICE
+}
+
+model Course {
+  id                 String           @id @default(cuid())
+  slug               String           @unique
+  title              String
+  priceBdt           Decimal          @db.Decimal(10, 2)
+  duration           String?
+  accessDurationDays Int?
+  accessExpiresAt    DateTime?
+  isPublished        Boolean          @default(true)
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  paymentOrders      PaymentOrder[]
+  enrollments        Enrollment[]
+  subjects           CourseSubject[]
+  lessons            CourseLesson[]
+  materials          CourseMaterial[]
+  exams              CourseExam[]
+}
+
+model CourseSubject {
+  id          String         @id @default(cuid())
+  courseId    String
+  title       String
+  description String?
+  orderIndex  Int            @default(0)
+  createdAt   DateTime       @default(now())
+  course      Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  lessons     CourseLesson[]
+  exams       CourseExam[]
+
+  @@index([courseId])
+}
+
+model CourseLesson {
+  id         String         @id @default(cuid())
+  courseId   String
+  subjectId  String?
+  chapterId  String?
+  title      String
+  videoUrl   String
+  duration   String?
+  orderIndex Int            @default(1)
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+
+  course  Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  subject CourseSubject? @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+
+  @@index([courseId])
+  @@index([subjectId])
+}
+
+model CourseMaterial {
+  id        String   @id @default(cuid())
+  courseId  String
+  lessonId  String?
+  title     String
+  fileUrl   String
+  mimeType  String   @default("application/pdf")
+  createdAt DateTime @default(now())
+
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@index([courseId])
+  @@index([lessonId])
+}
+
+model CourseExam {
+  id                   String           @id @default(cuid())
+  courseId             String
+  subjectId            String?
+  title                String
+  description          String?
+  mode                 ExamMode         @default(PRACTICE)
+  durationMinutes      Int              @default(20)
+  startAt              DateTime?
+  endAt                DateTime?
+  negativeMarkPerWrong Decimal          @default(0) @db.Decimal(5, 2)
+  questions            Json
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  course      Course           @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  subject     CourseSubject?   @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+  submissions ExamSubmission[]
+
+  @@index([courseId, mode])
+}
+
+model ExamSubmission {
+  id               String     @id @default(cuid())
+  examId           String
+  courseId         String
+  userId           String
+  userName         String
+  studentId        String?
+  answers          Json
+  score            Decimal    @db.Decimal(8, 2)
+  totalMarks       Decimal    @db.Decimal(8, 2)
+  correctCount     Int        @default(0)
+  wrongCount       Int        @default(0)
+  unansweredCount  Int        @default(0)
+  accuracyPct      Int        @default(0)
+  timeTakenSeconds Int        @default(0)
+  submittedAt      DateTime   @default(now())
+
+  exam CourseExam @relation(fields: [examId], references: [id], onDelete: Cascade)
+
+  @@index([examId, score])
+  @@index([courseId, userId])
+}
+
+model Coupon {
+  id             String    @id @default(cuid())
+  code           String    @unique
+  discountType   String    // "PERCENT" | "FIXED"
+  discountValue  Decimal   @db.Decimal(10, 2)
+  maxDiscountBdt Decimal?  @db.Decimal(10, 2)
+  isActive       Boolean   @default(true)
+  expiresAt      DateTime?
+  createdAt      DateTime  @default(now())
+}
+
+model PaymentOrder {
+  id                   String         @id @default(cuid())
+  userId               String
+  courseId             String
+  amount               Decimal        @db.Decimal(10, 2)
+  gateway              PaymentGateway
+  status               PaymentStatus  @default(PENDING)
+  gatewayTransactionId String?        @unique
+  bkashPaymentId       String?        @unique
+  sslTranId            String?        @unique
+  promoCodeDiscount    Decimal        @default(0) @db.Decimal(10, 2)
+  metadata             Json?
+  createdAt            DateTime       @default(now())
+  updatedAt            DateTime       @updatedAt
+
+  course          Course           @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  enrollment      Enrollment?
+  auditLogs       AuditLog[]
+  referralRewards ReferralReward[]
+
+  @@index([userId, courseId])
+  @@index([status])
+}
+
+model Enrollment {
+  id                 String           @id @default(cuid())
+  userId             String
+  courseId           String
+  orderId            String?          @unique
+  enrolledAt         DateTime         @default(now())
+  expiresAt          DateTime?
+  revokedAt          DateTime?
+  revocationReason   String?
+  accessTokenVersion Int              @default(1)
+  status             EnrollmentStatus @default(ACTIVE)
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  course Course        @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  order  PaymentOrder? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, courseId])
+  @@index([userId])
+  @@index([status, expiresAt])
+}
+
+model ReferralReward {
+  id             String   @id @default(cuid())
+  referrerUserId String
+  referredUserId String
+  orderId        String
+  amountBdt      Decimal  @db.Decimal(10, 2)
+  status         String   @default("CREDITED") // "CREDITED" | "REVERSED"
+  reversedAt     DateTime?
+  reversalReason String?
+  createdAt      DateTime @default(now())
+
+  order PaymentOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@index([referrerUserId])
+}
+
+model AuditLog {
+  id        String        @id @default(cuid())
+  orderId   String?
+  userId    String?
+  event     String
+  details   Json?
+  createdAt DateTime      @default(now())
+
+  order PaymentOrder? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([userId])
+}

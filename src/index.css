@@ -1,0 +1,115 @@
+@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Hind+Siliguri:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", "Hind Siliguri", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+.font-brand-tagline {
+  font-family: "Cinzel", Georgia, serif;
+}
+
+.brand-tagline-spectrum {
+  background-image: linear-gradient(
+    90deg,
+    #f59e0b 0%,
+    #ef4444 22%,
+    #ec4899 45%,
+    #8b5cf6 68%,
+    #06b6d4 85%,
+    #10b981 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+    font-size: 14.5px;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    color-scheme: light;
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  body,
+  #root {
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
+  body {
+    @apply bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 transition-colors duration-200;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .font-arabic {
+    font-family: "Noto Naskh Arabic", "Amiri", "Traditional Arabic", Georgia, serif;
+    direction: rtl;
+  }
+}
+
+@keyframes uop-marquee-left {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes uop-marquee-right {
+  0% {
+    transform: translate3d(-50%, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.uop-marquee-track-left {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: uop-marquee-left var(--marquee-duration, 38s) linear infinite;
+}
+
+.uop-marquee-track-right {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: uop-marquee-right var(--marquee-duration, 42s) linear infinite;
+}
+
+.uop-marquee-row:hover .uop-marquee-track-left,
+.uop-marquee-row:hover .uop-marquee-track-right {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .uop-marquee-track-left,
+  .uop-marquee-track-right {
+    animation: none;
+  }
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

@@ -1,0 +1,11 @@
+{
+  "name": "Unknown Of Physics",
+  "description": "The ultimate ed-tech platform for physics. Restored to previous state with local data management.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
