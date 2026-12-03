@@ -35,4 +35,4 @@ export {
   getCloudSyncStatus,
   isCloudStorageConfigured,
   isServerlessRuntime,
-} from './vercelSync.ts';
+} from './cloudSync.ts';

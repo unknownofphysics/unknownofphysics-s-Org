@@ -600,7 +600,7 @@ export default function AdminDashboard() {
           setCloudStorageStatus({
             configured: Boolean(senderData.cloudStorage.configured),
             hydrated: Boolean(senderData.cloudStorage.hydrated),
-            providerLabel: senderData.cloudStorage.providerLabel || 'Vercel Storage',
+            providerLabel: senderData.cloudStorage.providerLabel || 'Supabase Cloud',
             lastSyncError: senderData.cloudStorage.lastSyncError || null,
           });
         }
@@ -2087,7 +2087,7 @@ export default function AdminDashboard() {
         setCloudStorageStatus({
           configured: Boolean(data.cloudStorage.configured),
           hydrated: Boolean(data.cloudStorage.hydrated),
-          providerLabel: data.cloudStorage.providerLabel || 'Vercel Storage',
+          providerLabel: data.cloudStorage.providerLabel || 'Supabase Cloud',
           lastSyncError: data.cloudStorage.lastSyncError || null,
         });
       }
@@ -5808,7 +5808,7 @@ export default function AdminDashboard() {
                               ? cloudStorageStatus.hydrated
                                 ? `${cloudStorageStatus.providerLabel} Active`
                                 : `${cloudStorageStatus.providerLabel} Connecting...`
-                              : 'Local Storage (Connect Vercel Blob or KV)'}
+                              : 'Local Storage (Connect Supabase in .env)'}
                           </span>
                         </div>
 

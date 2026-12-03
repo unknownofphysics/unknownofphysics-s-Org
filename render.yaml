@@ -1,0 +1,55 @@
+services:
+  - type: web
+    name: unknown-of-physics
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: NODE_ENV=production npx tsx server.ts
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 22.14.0
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: VITE_SUPABASE_URL
+        sync: false
+      - key: VITE_SUPABASE_ANON_KEY
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: ADMIN_EMAIL
+        value: msmehedihasan67.edu@gmail.com
+      - key: ADMIN_PHONE
+        sync: false
+      - key: ADMIN_USERNAME
+        value: admin
+      - key: ADMIN_PASSCODE
+        sync: false
+      - key: ADMIN_SESSION_SECRET
+        generateValue: true
+      - key: STUDENT_SESSION_SECRET
+        generateValue: true
+      - key: MEDIA_TOKEN_SECRET
+        generateValue: true
+      - key: CRON_SECRET
+        generateValue: true
+      - key: OTP_SENDER_EMAIL
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMS_SENDER_NUMBER
+        sync: false
+      - key: SMS_SENDER_ID
+        sync: false
+      - key: SMS_WEBHOOK_URL
+        sync: false
+      - key: SMS_API_KEY
+        sync: false
