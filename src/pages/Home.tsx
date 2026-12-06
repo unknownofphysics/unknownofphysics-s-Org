@@ -8,6 +8,7 @@ import RecentCoursesSlider from '../components/home/RecentCoursesSlider';
 import CourseCategoryFolders from '../components/home/CourseCategoryFolders';
 import FeaturedCourses from '../components/home/FeaturedCourses';
 import SlidingPhotoShowcase from '../components/home/SlidingPhotoShowcase';
+import FeaturedBooksSection from '../components/home/FeaturedBooksSection';
 import OfficialCommunitySection from '../components/home/OfficialCommunitySection';
 
 const LEARNING_ARCHITECTURE = [
@@ -110,6 +111,9 @@ export default function Home() {
             </div>
           </div>
         </section>
+
+        {/* Featured Books & E-Book Store Showcase */}
+        <FeaturedBooksSection />
 
         {/* Official Facebook Group, Telegram Group & WhatsApp Channels */}
         <OfficialCommunitySection />

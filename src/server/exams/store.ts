@@ -34,6 +34,9 @@ export interface CourseExamRecord {
   offlineTotalQuestions?: number;
   offlineTotalMarks?: number;
   offlinePublished?: boolean;
+  offlineAnswerKey?: string;
+  smsSentSubmissionIds?: string[];
+  lastResultSmsAt?: string | null;
   questions: ExamQuestionRecord[];
   createdAt: string;
   updatedAt: string;
@@ -614,6 +617,79 @@ export function formatExamDateTimeBn(iso: string | null | undefined): string {
   } catch {
     return new Date(iso).toLocaleString();
   }
+}
+
+export function formatAnswerKeySmsSegment(
+  questions: ExamQuestionRecord[],
+  offlineAnswerKey?: string
+): string {
+  const lettersList: string[] = [];
+  if (Array.isArray(questions) && questions.length > 0) {
+    const mapIdx = ['A', 'B', 'C', 'D', 'E', 'F'];
+    for (const q of questions) {
+      const idx = Number(q.correctIndex);
+      lettersList.push(mapIdx[idx] || 'A');
+    }
+  } else if (offlineAnswerKey) {
+    const clean = String(offlineAnswerKey)
+      .toUpperCase()
+      .replace(/[^A-F]/g, '');
+    for (const ch of clean) {
+      lettersList.push(ch);
+    }
+  }
+
+  if (lettersList.length === 0) return '';
+
+  const letters = lettersList.join('');
+  const parts: string[] = [];
+  for (let i = 0; i < letters.length; i += 5) {
+    const slice = letters.slice(i, i + 5);
+    const start = i + 1;
+    const end = i + slice.length;
+    const label =
+      start === 1 && end <= 5
+        ? Array.from({ length: slice.length }, (_, k) => String(start + k)).join('')
+        : start === end
+        ? String(start)
+        : `${start}-${end}`;
+    parts.push(`(${label} - ${slice})`);
+  }
+  return parts.join(' ');
+}
+
+export async function updateExamOfflineAnswerKey(
+  courseId: string,
+  examId: string,
+  offlineAnswerKey: string
+): Promise<CourseExamRecord | null> {
+  const cleanKey = String(offlineAnswerKey || '')
+    .toUpperCase()
+    .replace(/[^A-F]/g, '');
+  return withExamsLock((state) => {
+    const exam = state.exams.find((e) => e.id === examId && e.courseId === courseId);
+    if (!exam) return null;
+    exam.offlineAnswerKey = cleanKey || undefined;
+    exam.updatedAt = new Date().toISOString();
+    return exam;
+  });
+}
+
+export async function markExamSubmissionSmsSent(
+  examId: string,
+  submissionIds: string[]
+): Promise<void> {
+  if (submissionIds.length === 0) return;
+  await withExamsLock((state) => {
+    const exam = state.exams.find((e) => e.id === examId);
+    if (!exam) return;
+    const merged = new Set<string>([
+      ...(Array.isArray(exam.smsSentSubmissionIds) ? exam.smsSentSubmissionIds : []),
+      ...submissionIds,
+    ]);
+    exam.smsSentSubmissionIds = Array.from(merged);
+    exam.lastResultSmsAt = new Date().toISOString();
+  });
 }
 
 export async function wipeAllExamSubmissions(): Promise<number> {

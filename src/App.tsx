@@ -12,6 +12,7 @@ import PaymentFailPage from './pages/PaymentFailPage';
 import StudentCoursesDashboard from './pages/StudentCoursesDashboard';
 import StudyRoomPage from './pages/StudyRoomPage';
 import RoutinePage from './pages/RoutinePage';
+import ShopPage from './pages/ShopPage';
 import { AuthProvider, useAuth } from './components/auth/AuthProvider';
 import { ThemeProvider } from './components/theme/ThemeProvider';
 import DailyIslamicMotivationModal from './components/common/DailyIslamicMotivationModal';
@@ -44,6 +45,7 @@ export default function App() {
           <Routes>
             <Route path="/" element={<Home />} />
             <Route path="/courses" element={<CoursesPage />} />
+            <Route path="/shop" element={<ShopPage />} />
             <Route path="/routine" element={<RoutinePage />} />
             <Route path="/study-room" element={<StudyRoomPage />} />
             <Route path="/instructor" element={<InstructorPage />} />

@@ -7,7 +7,7 @@ import {
   Settings, Users, CreditCard, CheckCircle2, XCircle, Camera, GraduationCap,
   Download, FileText, File, Mail, Phone, Tag, ShieldCheck, KeyRound, Power, Percent,
   CalendarDays, Eye, Upload, Building2, Briefcase, FolderOpen, ArrowUp, ArrowDown, FileSpreadsheet,
-  QrCode, MapPin, FileCheck2, Send, Database
+  QrCode, MapPin, FileCheck2, Send, Database, ShoppingBag
 } from 'lucide-react';
 import { useAuth, AdminRole } from '../components/auth/AuthProvider';
 import { useNavigate } from 'react-router-dom';
@@ -24,11 +24,11 @@ import { generateQrDataUrl } from '../lib/qrUtils';
 import CourseCurriculumModal from '../components/admin/CourseCurriculumModal';
 import CourseExamManagerModal from '../components/admin/CourseExamManagerModal';
 import AdminQrScannerPanel from '../components/admin/AdminQrScannerPanel';
+import AdminShopManager from '../components/admin/AdminShopManager';
 import CourseVideoPlayer from '../components/player/CourseVideoPlayer';
 import {
   BranchContactItem,
   DEFAULT_SITE_SETTINGS,
-  FooterSlideItem,
   GalleryImageItem,
   loadCoursesSynced,
   loadMentorsSynced,
@@ -38,7 +38,6 @@ import {
   safeSetLocal,
   sanitizeExternalUrl,
 } from '../lib/catalogSync';
-import { DEFAULT_FOOTER_CAROUSEL_SLIDES } from '../lib/defaultShowcaseMedia';
 import {
   COURSE_CATEGORIES,
   CourseCategoryId,
@@ -153,8 +152,10 @@ interface CouponRule {
   discountType: 'PERCENT' | 'FIXED';
   discountValue: number;
   maxDiscountBdt: number | null;
+  appliesTo?: 'ALL' | 'COURSES' | 'BOOKS';
   label: string;
   courseIds?: string[];
+  bookIds?: string[];
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -179,7 +180,7 @@ export default function AdminDashboard() {
   const isQrOnlyAdmin = isAdmin && adminRole === 'QR_SCANNER';
 
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'courses' | 'exams' | 'mentors' | 'routines' | 'payments' | 'coupons' | 'students' | 'qr_scanner' | 'settings'>('courses');
+  const [activeTab, setActiveTab] = useState<'courses' | 'exams' | 'mentors' | 'routines' | 'payments' | 'shop' | 'coupons' | 'students' | 'qr_scanner' | 'settings'>('courses');
   
   // Data States
   const [courses, setCourses] = useState<Course[]>([]);
@@ -210,6 +211,7 @@ export default function AdminDashboard() {
     discountType: 'PERCENT' as 'PERCENT' | 'FIXED',
     discountValue: '20',
     maxDiscountBdt: '',
+    appliesTo: 'ALL' as 'ALL' | 'COURSES' | 'BOOKS',
     label: '',
     courseIds: [] as string[],
   });
@@ -240,7 +242,7 @@ export default function AdminDashboard() {
     hasSmtpPass: false,
     smtpConfigured: false,
     smtpSource: 'NONE' as 'NONE' | 'ADMIN_PANEL' | 'ENV',
-    smsProvider: 'WEBHOOK' as 'WEBHOOK' | 'BULKSMSBD' | 'GREENWEB' | 'TWILIO',
+    smsProvider: 'WEBHOOK' as 'WEBHOOK' | 'BULKSMSBD' | 'GREENWEB' | 'TWILIO' | 'TEXTBEE',
     smsWebhookUrl: '',
     smsApiKey: '',
     hasSmsApiKey: false,
@@ -259,6 +261,7 @@ export default function AdminDashboard() {
     message: string;
     fromTarget?: string;
     previewCode?: string | null;
+    errorDetail?: string | null;
   } | null>(null);
   const [cloudStorageStatus, setCloudStorageStatus] = useState<{
     configured: boolean;
@@ -346,11 +349,7 @@ export default function AdminDashboard() {
   const [uploadingGalleryImages, setUploadingGalleryImages] = useState(false);
   const [galleryUrlInput, setGalleryUrlInput] = useState('');
   const [galleryCaptionInput, setGalleryCaptionInput] = useState('');
-  const [uploadingFooterSlides, setUploadingFooterSlides] = useState(false);
-  const [footerSlideUrlInput, setFooterSlideUrlInput] = useState('');
-  const [footerSlideTitleInput, setFooterSlideTitleInput] = useState('');
-  const [footerSlideSubtitleInput, setFooterSlideSubtitleInput] = useState('');
-  const [footerSlideLinkInput, setFooterSlideLinkInput] = useState('');
+  const [pendingShopOrdersCount, setPendingShopOrdersCount] = useState(0);
   const [confirmRefundOrderId, setConfirmRefundOrderId] = useState<string | null>(null);
   const [refundingOrderId, setRefundingOrderId] = useState<string | null>(null);
   const [confirmDeleteCourseId, setConfirmDeleteCourseId] = useState<string | null>(null);
@@ -1083,119 +1082,6 @@ export default function AdminDashboard() {
     showToast('গ্যালারি থেকে ছবি মুছে ফেলা হয়েছে।');
   };
 
-  const getCurrentFooterSlides = (): FooterSlideItem[] => {
-    if (Array.isArray(siteSettings.footerSlides)) {
-      return siteSettings.footerSlides;
-    }
-    return DEFAULT_FOOTER_CAROUSEL_SLIDES;
-  };
-
-  const persistFooterSlides = (
-    nextSlides: FooterSlideItem[],
-    nextIntervalMs?: number
-  ) => {
-    const nextSettings = {
-      ...siteSettings,
-      footerSlides: nextSlides,
-      footerCarouselIntervalMs:
-        nextIntervalMs ?? siteSettings.footerCarouselIntervalMs ?? 4500,
-    };
-    setSiteSettings(nextSettings);
-    saveData('restored_settings', nextSettings);
-    pushServerCatalog({ settings: nextSettings });
-    window.dispatchEvent(new Event('uop-settings-updated'));
-  };
-
-  const handleFooterSlideFileUpload = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    setUploadingFooterSlides(true);
-    try {
-      const uploadedSlides: FooterSlideItem[] = [];
-      for (const file of Array.from(files)) {
-        const res = await fetch('/api/courses/upload-gallery-image', {
-          method: 'POST',
-          headers: {
-            ...getAdminHeaders(false),
-            'Content-Type': file.type || 'image/jpeg',
-            'x-file-name': encodeURIComponent(file.name),
-          },
-          credentials: 'same-origin',
-          body: file,
-        });
-        const data = await res.json().catch(() => ({}));
-        const uploadedUrl = data.imageUrl || data.url;
-        if (res.ok && uploadedUrl) {
-          uploadedSlides.push({
-            id: `fslide-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            imageUrl: uploadedUrl,
-            title: footerSlideTitleInput.trim() || '',
-            subtitle: footerSlideSubtitleInput.trim() || '',
-            linkUrl: sanitizeExternalUrl(footerSlideLinkInput) || '',
-            createdAt: new Date().toISOString(),
-          });
-        }
-      }
-      if (uploadedSlides.length > 0) {
-        persistFooterSlides([...uploadedSlides, ...getCurrentFooterSlides()]);
-        setFooterSlideTitleInput('');
-        setFooterSlideSubtitleInput('');
-        setFooterSlideLinkInput('');
-        showToast(`${uploadedSlides.length} টি স্লাইড ফুটার ক্যারোসেলে যুক্ত হয়েছে!`);
-      } else {
-        showToast('ফুটার স্লাইড আপলোড করা যায়নি।');
-      }
-    } finally {
-      setUploadingFooterSlides(false);
-    }
-  };
-
-  const handleAddFooterSlideUrl = () => {
-    const cleanImg = sanitizeExternalUrl(footerSlideUrlInput);
-    if (!cleanImg) {
-      showToast('সঠিক স্লাইড ইমেজ URL লিখুন।');
-      return;
-    }
-    const item: FooterSlideItem = {
-      id: `fslide-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      imageUrl: cleanImg,
-      title: footerSlideTitleInput.trim() || '',
-      subtitle: footerSlideSubtitleInput.trim() || '',
-      linkUrl: sanitizeExternalUrl(footerSlideLinkInput) || '',
-      createdAt: new Date().toISOString(),
-    };
-    persistFooterSlides([item, ...getCurrentFooterSlides()]);
-    setFooterSlideUrlInput('');
-    setFooterSlideTitleInput('');
-    setFooterSlideSubtitleInput('');
-    setFooterSlideLinkInput('');
-    showToast('ফুটার ক্যারোসেলে নতুন স্লাইড যুক্ত হয়েছে!');
-  };
-
-  const handleMoveFooterSlide = (index: number, direction: 'up' | 'down') => {
-    const current = [...getCurrentFooterSlides()];
-    const target = direction === 'up' ? index - 1 : index + 1;
-    if (target < 0 || target >= current.length) return;
-    const [moved] = current.splice(index, 1);
-    current.splice(target, 0, moved);
-    persistFooterSlides(current);
-  };
-
-  const handleDeleteFooterSlide = async (slide: FooterSlideItem) => {
-    if (slide.imageUrl.startsWith('/api/courses/gallery-images/')) {
-      const filename = slide.imageUrl.split('/').pop() || '';
-      if (filename) {
-        await fetch(`/api/courses/gallery-images/${encodeURIComponent(filename)}`, {
-          method: 'DELETE',
-          headers: getAdminHeaders(false),
-          credentials: 'same-origin',
-        }).catch(() => undefined);
-      }
-    }
-    const next = getCurrentFooterSlides().filter((s) => s.id !== slide.id);
-    persistFooterSlides(next);
-    showToast('ফুটার স্লাইড মুছে ফেলা হয়েছে।');
-  };
-
   const [downloadingStudent, setDownloadingStudent] = useState<any>(null);
 
   const handleExportSortedMeritPdf = async (exam: {
@@ -1545,7 +1431,7 @@ export default function AdminDashboard() {
       if (activeUser) {
         try {
           const parsed = JSON.parse(activeUser);
-          if (parsed.id === 'admin-01' || parsed.email === 'msmehedihasansweet@gmail.com' || parsed.user_metadata?.isAdmin) {
+          if (parsed.id === 'admin-01' || parsed.user_metadata?.isAdmin) {
             isAdminActive = true;
           }
         } catch {
@@ -1863,6 +1749,7 @@ export default function AdminDashboard() {
             couponForm.discountType === 'PERCENT' && couponForm.maxDiscountBdt.trim() !== ''
               ? Number(couponForm.maxDiscountBdt)
               : null,
+          appliesTo: couponForm.appliesTo,
           label: couponForm.label.trim() || undefined,
           courseIds: couponForm.courseIds,
           isActive: true,
@@ -1884,6 +1771,7 @@ export default function AdminDashboard() {
         discountType: couponForm.discountType,
         discountValue: couponForm.discountType === 'PERCENT' ? '20' : '300',
         maxDiscountBdt: '',
+        appliesTo: couponForm.appliesTo,
         label: '',
         courseIds: [],
       });
@@ -2123,7 +2011,11 @@ export default function AdminDashboard() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setTestOtpResult({ ok: false, message: data.error || 'টেস্ট OTP পাঠানো যায়নি।' });
+        setTestOtpResult({
+          ok: false,
+          message: data.error || 'টেস্ট OTP পাঠানো যায়নি।',
+          errorDetail: data.errorDetail || null,
+        });
         return;
       }
       const viaLabel =
@@ -2136,6 +2028,7 @@ export default function AdminDashboard() {
         ok: true,
         fromTarget: data.fromTarget,
         previewCode: data.previewCode || null,
+        errorDetail: data.errorDetail || null,
         message: `Test OTP প্রেরণ অবস্থা: ${viaLabel}`,
       });
     } catch {
@@ -2515,6 +2408,12 @@ export default function AdminDashboard() {
                    icon: CreditCard,
                    label: 'Payments',
                    badge: groupVerifications.filter((g) => g.groupVerificationStatus === 'SUBMITTED').length,
+                 },
+                 {
+                   id: 'shop',
+                   icon: ShoppingBag,
+                   label: 'Book Shop',
+                   badge: pendingShopOrdersCount,
                  },
                  {
                    id: 'coupons',
@@ -4293,6 +4192,14 @@ export default function AdminDashboard() {
               );
             })()}
 
+           {activeTab === 'shop' && (
+             <AdminShopManager
+               adminToken={adminToken}
+               onShowToast={showToast}
+               onOrdersCountChange={setPendingShopOrdersCount}
+             />
+           )}
+
            {activeTab === 'coupons' && (
              <div className="p-6 sm:p-10 space-y-8">
                {/* Global ON/OFF Master Control */}
@@ -4484,6 +4391,26 @@ export default function AdminDashboard() {
                        className="w-full px-4 py-3.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-semibold text-sm text-slate-900 dark:text-white outline-none focus:border-blue-600"
                      />
                    </div>
+
+                   <div className="space-y-1.5 sm:col-span-2 lg:col-span-4">
+                     <label className="block text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                       Where This Coupon Applies (কোর্স নাকি বুক শপ)
+                     </label>
+                     <select
+                       value={couponForm.appliesTo}
+                       onChange={(e) =>
+                         setCouponForm((prev) => ({
+                           ...prev,
+                           appliesTo: e.target.value as 'ALL' | 'COURSES' | 'BOOKS',
+                         }))
+                       }
+                       className="w-full sm:max-w-sm px-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-sm text-slate-900 dark:text-white outline-none focus:border-blue-600"
+                     >
+                       <option value="ALL">Courses &amp; Book Shop (সব জায়গায়)</option>
+                       <option value="COURSES">Only Courses (শুধু কোর্স)</option>
+                       <option value="BOOKS">Only Book Shop (শুধু বই / E-Book)</option>
+                     </select>
+                   </div>
                  </div>
 
                  <div className="flex justify-end">
@@ -4551,6 +4478,13 @@ export default function AdminDashboard() {
                                  }`}
                                >
                                  {cp.isActive ? 'ON' : 'OFF'}
+                               </span>
+                               <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/80">
+                                 {cp.appliesTo === 'BOOKS'
+                                   ? 'Book Shop Only'
+                                   : cp.appliesTo === 'COURSES'
+                                   ? 'Courses Only'
+                                   : 'Courses + Books'}
                                </span>
                              </div>
                              <p className="text-xs text-slate-600 dark:text-slate-400">
@@ -5288,176 +5222,6 @@ export default function AdminDashboard() {
 
                    <hr className="border-slate-100 dark:border-slate-800" />
 
-                   <div className="space-y-5">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                         <div>
-                            <h3 className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white flex items-center gap-2.5">
-                              <ImageIcon className="w-5 h-5 text-rose-600" /> Footer Showcase Carousel ({getCurrentFooterSlides().length} Slides)
-                            </h3>
-                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                              ফুটার সেকশনে অটো-রোটেটিং স্লাইড শো কাস্টমাইজ করুন। একাধিক ছবি একসাথে আপলোড করে শিরোনাম, সাবটাইটেল ও লিংক সেট করতে পারবেন।
-                            </p>
-                         </div>
-                         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                            <select
-                              aria-label="Footer slide auto-rotate speed"
-                              value={siteSettings.footerCarouselIntervalMs || 4500}
-                              onChange={(e) =>
-                                persistFooterSlides(
-                                  getCurrentFooterSlides(),
-                                  Number(e.target.value) || 4500
-                                )
-                              }
-                              className="px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100 outline-none"
-                            >
-                              <option value={3000}>Auto-Rotate: 3s (Fast)</option>
-                              <option value={4500}>Auto-Rotate: 4.5s (Balanced)</option>
-                              <option value={6500}>Auto-Rotate: 6.5s (Calm)</option>
-                            </select>
-                            <label className="inline-flex items-center justify-center gap-2 px-5 py-3 bg-rose-600 hover:bg-rose-500 text-white rounded-xl font-bold text-xs uppercase tracking-wider cursor-pointer shadow-lg shadow-rose-600/20 transition-all">
-                               {uploadingFooterSlides ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-                               {uploadingFooterSlides ? 'Uploading...' : 'Upload Any Size (Auto-Fit)'}
-                               <input
-                                 type="file"
-                                 multiple
-                                 accept="image/*"
-                                 disabled={uploadingFooterSlides}
-                                 className="hidden"
-                                 onChange={(e) => {
-                                   handleFooterSlideFileUpload(e.target.files);
-                                   e.target.value = '';
-                                 }}
-                               />
-                            </label>
-                         </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 md:grid-cols-12 gap-3 p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700">
-                         <div className="md:col-span-3">
-                            <input
-                              type="url"
-                              placeholder="Slide image URL (https://...)"
-                              className="w-full px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl font-semibold text-xs text-slate-900 dark:text-white outline-none focus:border-rose-500"
-                              value={footerSlideUrlInput}
-                              onChange={(e) => setFooterSlideUrlInput(e.target.value)}
-                            />
-                         </div>
-                         <div className="md:col-span-3">
-                            <input
-                              type="text"
-                              placeholder="Optional Slide Title"
-                              className="w-full px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl font-semibold text-xs text-slate-900 dark:text-white outline-none focus:border-rose-500"
-                              value={footerSlideTitleInput}
-                              onChange={(e) => setFooterSlideTitleInput(e.target.value)}
-                            />
-                         </div>
-                         <div className="md:col-span-2">
-                            <input
-                              type="text"
-                              placeholder="Optional Subtitle"
-                              className="w-full px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl font-semibold text-xs text-slate-900 dark:text-white outline-none focus:border-rose-500"
-                              value={footerSlideSubtitleInput}
-                              onChange={(e) => setFooterSlideSubtitleInput(e.target.value)}
-                            />
-                         </div>
-                         <div className="md:col-span-2">
-                            <input
-                              type="text"
-                              placeholder="Optional Link (/courses)"
-                              className="w-full px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl font-semibold text-xs text-slate-900 dark:text-white outline-none focus:border-rose-500"
-                              value={footerSlideLinkInput}
-                              onChange={(e) => setFooterSlideLinkInput(e.target.value)}
-                            />
-                         </div>
-                         <div className="md:col-span-2">
-                            <button
-                              type="button"
-                              onClick={handleAddFooterSlideUrl}
-                              className="w-full h-full min-h-[42px] px-4 py-2.5 bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all"
-                            >
-                              <Plus className="w-4 h-4" /> Add Slide
-                            </button>
-                         </div>
-                      </div>
-
-                      {getCurrentFooterSlides().length === 0 ? (
-                        <div className="p-8 rounded-2xl border border-dashed border-slate-200 dark:border-slate-700 text-center bg-slate-50/50 dark:bg-slate-900/40 space-y-3">
-                           <ImageIcon className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
-                           <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                             ফুটার ক্যারোসেলে এখনো কোনো স্লাইড নেই। উপরে ছবি আপলোড করুন অথবা ডিফল্ট স্টুডিও স্লাইড লোড করুন।
-                           </p>
-                           <button
-                             type="button"
-                             onClick={() => persistFooterSlides(DEFAULT_FOOTER_CAROUSEL_SLIDES)}
-                             className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-800 text-white text-xs font-bold hover:bg-rose-600 transition-colors"
-                           >
-                             Restore Default Studio Slides
-                           </button>
-                        </div>
-                      ) : (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                           {getCurrentFooterSlides().map((slide, idx) => (
-                             <div
-                               key={slide.id}
-                               className="rounded-2xl overflow-hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xs flex flex-col"
-                             >
-                               <div className="relative aspect-[16/9] bg-slate-950">
-                                 <img
-                                   src={slide.imageUrl}
-                                   alt={slide.title || `Footer slide ${idx + 1}`}
-                                   referrerPolicy="no-referrer"
-                                   className="w-full h-full object-cover"
-                                 />
-                                 <div className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/75 text-white text-[10px] font-bold tabular-nums">
-                                   Slide #{idx + 1}
-                                 </div>
-                                 <div className="absolute top-2 right-2 flex items-center gap-1">
-                                   <button
-                                     type="button"
-                                     onClick={() => handleMoveFooterSlide(idx, 'up')}
-                                     disabled={idx === 0}
-                                     aria-label="Move slide up"
-                                     className="p-1.5 rounded-lg bg-black/70 hover:bg-black text-white disabled:opacity-35 transition-colors"
-                                   >
-                                     <ArrowUp className="w-3.5 h-3.5" />
-                                   </button>
-                                   <button
-                                     type="button"
-                                     onClick={() => handleMoveFooterSlide(idx, 'down')}
-                                     disabled={idx === getCurrentFooterSlides().length - 1}
-                                     aria-label="Move slide down"
-                                     className="p-1.5 rounded-lg bg-black/70 hover:bg-black text-white disabled:opacity-35 transition-colors"
-                                   >
-                                     <ArrowDown className="w-3.5 h-3.5" />
-                                   </button>
-                                   <button
-                                     type="button"
-                                     onClick={() => handleDeleteFooterSlide(slide)}
-                                     aria-label="Delete footer slide"
-                                     className="p-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white transition-colors"
-                                   >
-                                     <Trash2 className="w-3.5 h-3.5" />
-                                   </button>
-                                 </div>
-                               </div>
-                               <div className="p-3 space-y-0.5">
-                                 <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                                   {slide.title || 'Untitled Slide'}
-                                 </p>
-                                 {slide.subtitle && (
-                                   <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                                     {slide.subtitle}
-                                   </p>
-                                 )}
-                               </div>
-                             </div>
-                           ))}
-                        </div>
-                      )}
-                   </div>
-
-                   <hr className="border-slate-100 dark:border-slate-800" />
-
                    <h3 className="text-xl font-black uppercase italic tracking-tighter text-slate-900 dark:text-white flex items-center gap-3">
                      <Layers className="text-blue-600" /> Branding &amp; Ownership
                    </h3>
@@ -5662,7 +5426,7 @@ export default function AdminDashboard() {
                               type="text"
                               required
                               minLength={3}
-                              placeholder="e.g. mehedi_admin"
+                              placeholder="e.g. admin_uop"
                               value={securityForm.adminUsername}
                               onChange={(e) =>
                                 setSecurityForm((prev) => ({
@@ -5935,19 +5699,24 @@ export default function AdminDashboard() {
                               onChange={(e) =>
                                 setOtpSenderForm((prev) => ({
                                   ...prev,
-                                  smsProvider: e.target.value as 'WEBHOOK' | 'BULKSMSBD' | 'GREENWEB' | 'TWILIO',
+                                  smsProvider: e.target.value as 'WEBHOOK' | 'BULKSMSBD' | 'GREENWEB' | 'TWILIO' | 'TEXTBEE',
                                 }))
                               }
                               className="px-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-xs text-slate-900 dark:text-white outline-none focus:border-blue-600"
                             >
+                              <option value="TEXTBEE">TextBee (Free Android SIM SMS)</option>
+                              <option value="BULKSMSBD">BulkSMSBD (BD Paid)</option>
+                              <option value="GREENWEB">GreenWeb / Alpha SMS (Paid)</option>
                               <option value="WEBHOOK">Custom SMS Webhook</option>
-                              <option value="BULKSMSBD">BulkSMSBD (BD)</option>
-                              <option value="GREENWEB">GreenWeb / Alpha SMS</option>
                               <option value="TWILIO">Twilio SMS</option>
                             </select>
                             <input
                               type="url"
-                              placeholder="Gateway / Webhook URL (HTTPS)"
+                              placeholder={
+                                otpSenderForm.smsProvider === 'TEXTBEE'
+                                  ? 'Optional (Auto: api.textbee.dev)'
+                                  : 'Gateway / Webhook URL (HTTPS)'
+                              }
                               value={otpSenderForm.smsWebhookUrl}
                               onChange={(e) =>
                                 setOtpSenderForm((prev) => ({ ...prev, smsWebhookUrl: e.target.value }))
@@ -5962,6 +5731,8 @@ export default function AdminDashboard() {
                                   ? '•••••••• (Saved — enter only to change)'
                                   : otpSenderForm.smsProvider === 'TWILIO'
                                   ? 'Twilio Auth Token'
+                                  : otpSenderForm.smsProvider === 'TEXTBEE'
+                                  ? 'TextBee API Key'
                                   : 'SMS API Key / Token'
                               }
                               value={otpSenderForm.smsApiKey}
@@ -5975,6 +5746,8 @@ export default function AdminDashboard() {
                               placeholder={
                                 otpSenderForm.smsProvider === 'TWILIO'
                                   ? 'Sender ID / From Number'
+                                  : otpSenderForm.smsProvider === 'TEXTBEE'
+                                  ? 'Your Android SIM Number'
                                   : 'Approved SMS Sender ID'
                               }
                               value={otpSenderForm.smsSenderId}
@@ -5984,16 +5757,27 @@ export default function AdminDashboard() {
                               className="px-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-xs text-slate-900 dark:text-white outline-none focus:border-blue-600"
                             />
                           </div>
-                          {otpSenderForm.smsProvider === 'TWILIO' && (
-                            <input
-                              type="text"
-                              placeholder="Twilio Account SID (ACxxxxxxxx...)"
-                              value={otpSenderForm.smsAccountSid}
-                              onChange={(e) =>
-                                setOtpSenderForm((prev) => ({ ...prev, smsAccountSid: e.target.value }))
-                              }
-                              className="w-full sm:w-1/2 px-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-xs text-slate-900 dark:text-white outline-none focus:border-blue-600"
-                            />
+                          {(otpSenderForm.smsProvider === 'TWILIO' || otpSenderForm.smsProvider === 'TEXTBEE') && (
+                            <div className="space-y-1.5">
+                              <input
+                                type="text"
+                                placeholder={
+                                  otpSenderForm.smsProvider === 'TEXTBEE'
+                                    ? 'TextBee Device ID (Optional যদি ডিফল্ট ডিভাইস সেট থাকে)'
+                                    : 'Twilio Account SID (ACxxxxxxxx...)'
+                                }
+                                value={otpSenderForm.smsAccountSid}
+                                onChange={(e) =>
+                                  setOtpSenderForm((prev) => ({ ...prev, smsAccountSid: e.target.value }))
+                                }
+                                className="w-full sm:w-1/2 px-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-xs text-slate-900 dark:text-white outline-none focus:border-blue-600"
+                              />
+                              {otpSenderForm.smsProvider === 'TEXTBEE' && (
+                                <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                  ফ্রি উপায়: textbee.dev-এ ফ্রি অ্যাকাউন্ট খুলে Android ফোনে TextBee অ্যাপ ইনস্টল করলে আপনার নিজের সিম থেকেই ফ্রি/সাধারণ সিম SMS প্যাক দিয়ে OTP ও রেজাল্ট SMS পাঠানো যাবে।
+                                </p>
+                              )}
+                            </div>
                           )}
                         </div>
 
@@ -6055,18 +5839,23 @@ export default function AdminDashboard() {
 
                         {testOtpResult && (
                           <div
-                            className={`p-3.5 rounded-xl border text-xs font-bold ${
+                            className={`p-3.5 rounded-xl border text-xs font-bold space-y-1 ${
                               testOtpResult.ok
                                 ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
                                 : 'bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-800 text-red-700 dark:text-red-300'
                             }`}
                           >
                             <p>{testOtpResult.message}</p>
+                            {testOtpResult.errorDetail && (
+                              <p className="text-amber-700 dark:text-amber-300">
+                                কারণ: {testOtpResult.errorDetail}
+                              </p>
+                            )}
                             {testOtpResult.fromTarget && (
-                              <p className="mt-1 font-mono">From: {testOtpResult.fromTarget}</p>
+                              <p className="font-mono">From: {testOtpResult.fromTarget}</p>
                             )}
                             {testOtpResult.previewCode && (
-                              <p className="mt-1 font-mono">Preview Test Code: {testOtpResult.previewCode}</p>
+                              <p className="font-mono">Preview Test Code: {testOtpResult.previewCode}</p>
                             )}
                           </div>
                         )}

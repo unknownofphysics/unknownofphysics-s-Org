@@ -98,15 +98,6 @@ export interface GalleryImageItem {
   createdAt?: string;
 }
 
-export interface FooterSlideItem {
-  id: string;
-  imageUrl: string;
-  title?: string;
-  subtitle?: string;
-  linkUrl?: string;
-  createdAt?: string;
-}
-
 export interface BranchContactItem {
   id: string;
   branchName?: string;
@@ -141,7 +132,7 @@ export function sanitizeExternalUrl(raw?: string | null): string {
 }
 
 export const DEFAULT_SITE_SETTINGS = {
-  logoUrl: '/logo.png',
+  logoUrl: '',
   idCardBackLogoUrl: '',
   idCardBackText: '',
   freeFolderLogoUrl: '',
@@ -153,12 +144,12 @@ export const DEFAULT_SITE_SETTINGS = {
     SSC: '',
     HSC_SCIENCE: '',
   } as Record<string, string>,
-  ownerName: 'Mehedi Hasan Sweet',
-  ownerTitle: 'Founder',
-  ownerImage: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Mehedi',
-  developerName: 'Mehedi Hasan Sweet',
-  developerTitle: 'Strategic Developer',
-  developerImage: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Mehedi',
+  ownerName: 'Academic Director',
+  ownerTitle: 'Founder & Academic Lead',
+  ownerImage: '',
+  developerName: 'Platform Engineering Team',
+  developerTitle: 'Systems & Architecture',
+  developerImage: '',
   facebookUrl: 'https://facebook.com',
   youtubeUrl: 'https://youtube.com',
   bkashNumber: '01XXXXXXXXX',
@@ -171,12 +162,35 @@ export const DEFAULT_SITE_SETTINGS = {
   otherBranches: [] as BranchContactItem[],
   tradeLicense: '',
   galleryImages: [] as GalleryImageItem[],
-  footerSlides: undefined as FooterSlideItem[] | undefined,
-  footerCarouselIntervalMs: 4500,
   officialFbGroupUrl: '',
   officialTelegramGroupUrl: '',
   officialWhatsappNumber: '',
 };
+
+function scrubLegacySiteDefaults(raw: Record<string, any>): Record<string, any> {
+  const next = { ...raw };
+  if (typeof next.logoUrl === 'string' && next.logoUrl.trim() === '/logo.png') {
+    next.logoUrl = '';
+  }
+  if (typeof next.idCardBackLogoUrl === 'string' && next.idCardBackLogoUrl.trim() === '/logo.png') {
+    next.idCardBackLogoUrl = '';
+  }
+  if (typeof next.ownerName === 'string' && /mehedi hasan sweet/i.test(next.ownerName)) {
+    next.ownerName = DEFAULT_SITE_SETTINGS.ownerName;
+  }
+  if (typeof next.ownerImage === 'string' && /seed=Mehedi/i.test(next.ownerImage)) {
+    next.ownerImage = '';
+  }
+  if (typeof next.developerName === 'string' && /mehedi hasan sweet/i.test(next.developerName)) {
+    next.developerName = DEFAULT_SITE_SETTINGS.developerName;
+  }
+  if (typeof next.developerImage === 'string' && /seed=Mehedi/i.test(next.developerImage)) {
+    next.developerImage = '';
+  }
+  delete next.footerSlides;
+  delete next.footerCarouselIntervalMs;
+  return next;
+}
 
 export async function loadSettingsSynced() {
   const local = safeJsonParse<Record<string, any> | null>(
@@ -186,12 +200,13 @@ export async function loadSettingsSynced() {
   const server = await fetchServerCatalog();
 
   if (server?.settings && typeof server.settings === 'object') {
+    const cleanServer = scrubLegacySiteDefaults(server.settings);
     const merged = {
       ...DEFAULT_SITE_SETTINGS,
-      ...server.settings,
+      ...cleanServer,
       categoryLogos: {
         ...DEFAULT_SITE_SETTINGS.categoryLogos,
-        ...(server.settings.categoryLogos || {}),
+        ...(cleanServer.categoryLogos || {}),
       },
     };
     safeSetLocal('restored_settings', merged);
@@ -199,12 +214,13 @@ export async function loadSettingsSynced() {
   }
 
   if (local) {
+    const cleanLocal = scrubLegacySiteDefaults(local);
     const merged = {
       ...DEFAULT_SITE_SETTINGS,
-      ...local,
+      ...cleanLocal,
       categoryLogos: {
         ...DEFAULT_SITE_SETTINGS.categoryLogos,
-        ...(local.categoryLogos || {}),
+        ...(cleanLocal.categoryLogos || {}),
       },
     };
     pushServerCatalog({ settings: merged });

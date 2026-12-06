@@ -121,15 +121,6 @@ export interface GalleryImageItem {
   createdAt?: string;
 }
 
-export interface FooterSlideItem {
-  id: string;
-  imageUrl: string;
-  title?: string;
-  subtitle?: string;
-  linkUrl?: string;
-  createdAt?: string;
-}
-
 export interface SiteSettingsRecord {
   ownerName: string;
   ownerTitle: string;
@@ -147,8 +138,6 @@ export interface SiteSettingsRecord {
   paidFolderLogoUrl?: string;
   categoryLogos?: Record<string, string>;
   galleryImages?: GalleryImageItem[];
-  footerSlides?: FooterSlideItem[];
-  footerCarouselIntervalMs?: number;
   officialFbGroupUrl?: string;
   officialTelegramGroupUrl?: string;
   officialWhatsappNumber?: string;

@@ -5,7 +5,7 @@ import net from 'node:net';
 import nodemailer from 'nodemailer';
 import { getDataDir, notifyDataFileChanged, registerDataCacheReset } from '../storage/dataDir.ts';
 
-export type SmsProviderType = 'WEBHOOK' | 'BULKSMSBD' | 'GREENWEB' | 'TWILIO';
+export type SmsProviderType = 'WEBHOOK' | 'BULKSMSBD' | 'GREENWEB' | 'TWILIO' | 'TEXTBEE';
 
 export interface OtpSenderConfig {
   senderEmail: string;
@@ -61,7 +61,7 @@ function defaultSenderEmail(): string {
     process.env.OTP_SENDER_EMAIL?.trim() ||
     process.env.SMTP_USER?.trim() ||
     process.env.ADMIN_EMAIL?.trim() ||
-    'msmehedihasan67.edu@gmail.com'
+    ''
   ).toLowerCase();
 }
 
@@ -69,7 +69,7 @@ function defaultSenderPhone(): string {
   return (
     process.env.SMS_SENDER_NUMBER?.trim() ||
     process.env.ADMIN_PHONE?.trim() ||
-    '01700000000'
+    ''
   );
 }
 
@@ -100,7 +100,8 @@ export function loadOtpSenderConfig(): OtpSenderConfig {
       const validProvider: SmsProviderType =
         parsed.smsProvider === 'BULKSMSBD' ||
         parsed.smsProvider === 'GREENWEB' ||
-        parsed.smsProvider === 'TWILIO'
+        parsed.smsProvider === 'TWILIO' ||
+        parsed.smsProvider === 'TEXTBEE'
           ? parsed.smsProvider
           : 'WEBHOOK';
 
@@ -213,7 +214,7 @@ function getEffectiveSmsCredentials(): {
   const adminKey = cfg.smsApiKey.trim();
   const adminConfigured =
     (cfg.smsProvider === 'WEBHOOK' && Boolean(adminWebhook)) ||
-    ((cfg.smsProvider === 'BULKSMSBD' || cfg.smsProvider === 'GREENWEB') && Boolean(adminKey)) ||
+    ((cfg.smsProvider === 'BULKSMSBD' || cfg.smsProvider === 'GREENWEB' || cfg.smsProvider === 'TEXTBEE') && Boolean(adminKey)) ||
     (cfg.smsProvider === 'TWILIO' && Boolean(cfg.smsAccountSid && adminKey));
 
   const envConfigured = Boolean(envUrl);
@@ -223,7 +224,7 @@ function getEffectiveSmsCredentials(): {
       provider: cfg.smsProvider,
       webhookUrl: adminWebhook || envUrl,
       apiKey: adminKey || envKey,
-      senderPhone: cfg.senderPhone || envSender || '01700000000',
+      senderPhone: cfg.senderPhone || envSender || '',
       senderId: cfg.smsSenderId || cfg.senderPhone || envSender || 'UnknownPhys',
       accountSid: cfg.smsAccountSid || '',
       source: 'ADMIN_PANEL',
@@ -235,7 +236,7 @@ function getEffectiveSmsCredentials(): {
       provider: 'WEBHOOK',
       webhookUrl: envUrl,
       apiKey: envKey,
-      senderPhone: cfg.senderPhone || envSender || '01700000000',
+      senderPhone: cfg.senderPhone || envSender || '',
       senderId: cfg.smsSenderId || envSender || cfg.senderPhone || 'UnknownPhys',
       accountSid: '',
       source: 'ENV',
@@ -389,13 +390,17 @@ export async function dispatchOtpEmail(params: {
   deliveredVia: 'SMTP' | 'PREVIEW_FALLBACK';
   fromTarget: string;
   previewCode?: string;
+  errorDetail?: string;
 }> {
   const smtp = getEffectiveSmtpCredentials();
   const fromTarget = smtp.fromEmail;
   const fromHeader = process.env.SMTP_FROM?.trim() || `"${smtp.fromName}" <${smtp.fromEmail}>`;
   const transporter = getMailer();
+  let errorDetail: string | undefined;
 
-  if (transporter) {
+  if (!transporter) {
+    errorDetail = 'SMTP Host, User এবং Gmail App Password সেট করা নেই (Source: Not Configured)।';
+  } else {
     try {
       await Promise.race([
         transporter.sendMail({
@@ -419,8 +424,9 @@ export async function dispatchOtpEmail(params: {
         new Promise((_, reject) => setTimeout(() => reject(new Error('SMTP timeout')), 7000)),
       ]);
       return { deliveredVia: 'SMTP', fromTarget };
-    } catch (err) {
-      console.warn('[OTP SMTP Warning]', err);
+    } catch (err: any) {
+      errorDetail = err?.message || 'SMTP connection failed';
+      console.warn('[OTP SMTP Warning]', errorDetail);
       if (params.throwOnProdSmtpFailure && process.env.NODE_ENV === 'production') {
         throw new Error(
           'ইমেইল OTP পাঠানো যায়নি (SMTP সংযোগ ব্যর্থ)। অনুগ্রহ করে SMTP_HOST, SMTP_USER এবং SMTP_PASS যাচাই করুন।'
@@ -434,6 +440,7 @@ export async function dispatchOtpEmail(params: {
     deliveredVia: 'PREVIEW_FALLBACK',
     fromTarget,
     previewCode: process.env.NODE_ENV !== 'production' ? params.otpCode : undefined,
+    errorDetail,
   };
 }
 
@@ -450,21 +457,26 @@ function toE164Phone(phone: string): string {
   return clean.startsWith('+') ? clean : `+${clean}`;
 }
 
-export async function dispatchOtpSms(params: {
+export async function dispatchCustomSms(params: {
   toPhone: string;
-  otpCode: string;
+  message: string;
   portalLabel?: string;
+  otpCode?: string;
   throwOnProdSmsFailure?: boolean;
 }): Promise<{
   deliveredVia: 'SMS_GATEWAY' | 'PREVIEW_FALLBACK';
   fromTarget: string;
   previewCode?: string;
+  errorDetail?: string;
 }> {
   const sms = getEffectiveSmsCredentials();
-  const fromTarget = sms.senderPhone;
-  const message = `${params.portalLabel || 'Unknown Of Physics'} OTP: ${params.otpCode} (Valid 5 mins)`;
+  const fromTarget = sms.senderPhone || sms.senderId || 'UnknownPhys';
+  const message = params.message;
+  let errorDetail: string | undefined;
 
-  if (sms.source !== 'NONE') {
+  if (sms.source === 'NONE') {
+    errorDetail = 'SMS Gateway Provider, Webhook URL অথবা API Key কনফিগার করা নেই (Source: Not Configured)।';
+  } else {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 5500);
@@ -522,6 +534,27 @@ export async function dispatchOtpSms(params: {
           body: payload.toString(),
           signal: controller.signal,
         });
+      } else if (sms.provider === 'TEXTBEE') {
+        const endpoint =
+          sms.webhookUrl ||
+          (sms.accountSid
+            ? `https://api.textbee.dev/api/v1/gateway/devices/${encodeURIComponent(
+                sms.accountSid
+              )}/send-sms`
+            : 'https://api.textbee.dev/api/v1/gateway/send-sms');
+        res = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': sms.apiKey,
+          },
+          body: JSON.stringify({
+            recipients: [toE164Phone(params.toPhone)],
+            message,
+            ...(sms.accountSid ? { deviceId: sms.accountSid } : {}),
+          }),
+          signal: controller.signal,
+        });
       } else {
         const urlCheck = await validatePublicWebhookUrl(sms.webhookUrl);
         if (!urlCheck.ok) {
@@ -538,7 +571,7 @@ export async function dispatchOtpSms(params: {
             from: sms.senderPhone,
             senderId: sms.senderId,
             message,
-            otp: params.otpCode,
+            ...(params.otpCode ? { otp: params.otpCode } : {}),
           }),
           signal: controller.signal,
         });
@@ -549,21 +582,45 @@ export async function dispatchOtpSms(params: {
         return { deliveredVia: 'SMS_GATEWAY', fromTarget };
       }
       const errBody = await res.text().catch(() => '');
-      throw new Error(`SMS Gateway HTTP ${res.status}: ${errBody.slice(0, 120)}`);
+      throw new Error(`SMS Gateway HTTP ${res.status}: ${errBody.slice(0, 140)}`);
     } catch (err: any) {
-      console.warn('[OTP SMS Warning]', err?.message || err);
+      errorDetail = err?.message || 'SMS Gateway request failed';
+      console.warn('[SMS Gateway Warning]', errorDetail);
       if (params.throwOnProdSmsFailure && process.env.NODE_ENV === 'production') {
         throw new Error(
-          'মোবাইল OTP পাঠানো যায়নি (SMS Gateway ব্যর্থ)। অনুগ্রহ করে SMS Gateway ও API Key যাচাই করুন।'
+          'SMS পাঠানো যায়নি (SMS Gateway ব্যর্থ)। অনুগ্রহ করে SMS Gateway ও API Key যাচাই করুন।'
         );
       }
     }
   }
 
-  console.info(`[OTP SMS Preview] From ${fromTarget} -> ${params.toPhone} : ${params.otpCode}`);
+  console.info(`[SMS Preview] From ${fromTarget} -> ${params.toPhone} : ${message}`);
   return {
     deliveredVia: 'PREVIEW_FALLBACK',
     fromTarget,
-    previewCode: process.env.NODE_ENV !== 'production' ? params.otpCode : undefined,
+    previewCode:
+      params.otpCode && process.env.NODE_ENV !== 'production' ? params.otpCode : undefined,
+    errorDetail,
   };
+}
+
+export async function dispatchOtpSms(params: {
+  toPhone: string;
+  otpCode: string;
+  portalLabel?: string;
+  throwOnProdSmsFailure?: boolean;
+}): Promise<{
+  deliveredVia: 'SMS_GATEWAY' | 'PREVIEW_FALLBACK';
+  fromTarget: string;
+  previewCode?: string;
+  errorDetail?: string;
+}> {
+  const message = `${params.portalLabel || 'Unknown Of Physics'} OTP: ${params.otpCode} (Valid 5 mins)`;
+  return dispatchCustomSms({
+    toPhone: params.toPhone,
+    message,
+    portalLabel: params.portalLabel,
+    otpCode: params.otpCode,
+    throwOnProdSmsFailure: params.throwOnProdSmsFailure,
+  });
 }

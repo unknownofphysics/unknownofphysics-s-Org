@@ -14,6 +14,7 @@ import {
   Loader2,
   Plus,
   Radio,
+  Send,
   Sparkles,
   Trash2,
   Upload,
@@ -48,10 +49,33 @@ interface AdminExamItem {
   totalMarks: number;
   offlineTotalQuestions?: number;
   offlineTotalMarks?: number;
+  offlineAnswerKey?: string;
+  lastResultSmsAt?: string | null;
   submissionCount: number;
   windowStatus: 'UPCOMING' | 'OPEN' | 'ENDED' | 'PRACTICE_OPEN' | 'OFFLINE_PUBLISHED';
   meritPublished?: boolean;
   questions: ExamQuestionDraft[];
+}
+
+function formatAnswerKeyPreview(rawKey: string): string {
+  const letters = String(rawKey || '')
+    .toUpperCase()
+    .replace(/[^A-F]/g, '');
+  if (!letters) return '';
+  const parts: string[] = [];
+  for (let i = 0; i < letters.length; i += 5) {
+    const slice = letters.slice(i, i + 5);
+    const start = i + 1;
+    const end = i + slice.length;
+    const label =
+      start === 1 && end <= 5
+        ? Array.from({ length: slice.length }, (_, k) => String(start + k)).join('')
+        : start === end
+        ? String(start)
+        : `${start}-${end}`;
+    parts.push(`(${label} - ${slice})`);
+  }
+  return parts.join(' ');
 }
 
 interface CourseExamManagerModalProps {
@@ -518,6 +542,7 @@ export default function CourseExamManagerModal({
   const [negativeMarkPerWrong, setNegativeMarkPerWrong] = useState(0.25);
   const [offlineTotalQuestions, setOfflineTotalQuestions] = useState(50);
   const [offlineTotalMarks, setOfflineTotalMarks] = useState(50);
+  const [offlineAnswerKeyInput, setOfflineAnswerKeyInput] = useState('');
   const [startAtInput, setStartAtInput] = useState(defaults.start);
   const [endAtInput, setEndAtInput] = useState(defaults.end);
   const [resultPublishAtInput, setResultPublishAtInput] = useState(defaults.publish);
@@ -552,6 +577,8 @@ export default function CourseExamManagerModal({
   const [manualOfflineRoll, setManualOfflineRoll] = useState('');
   const [showOfflineCsvImport, setShowOfflineCsvImport] = useState(false);
   const [offlineCsvText, setOfflineCsvText] = useState('');
+  const [offlineModalAnswerKey, setOfflineModalAnswerKey] = useState('');
+  const [sendingSmsExamId, setSendingSmsExamId] = useState<string | null>(null);
   const [autoOpenedOfflineRef, setAutoOpenedOfflineRef] = useState<string | null>(null);
 
   const authHeaders = useCallback(
@@ -641,6 +668,7 @@ export default function CourseExamManagerModal({
     setNegativeMarkPerWrong(0.25);
     setOfflineTotalQuestions(50);
     setOfflineTotalMarks(50);
+    setOfflineAnswerKeyInput('');
     setStartAtInput(nextTimes.start);
     setEndAtInput(nextTimes.end);
     setResultPublishAtInput(nextTimes.publish);
@@ -668,6 +696,7 @@ export default function CourseExamManagerModal({
     setNegativeMarkPerWrong(exam.negativeMarkPerWrong || 0);
     setOfflineTotalQuestions(exam.offlineTotalQuestions || exam.questions.length || 50);
     setOfflineTotalMarks(exam.offlineTotalMarks || exam.totalMarks || 50);
+    setOfflineAnswerKeyInput(exam.offlineAnswerKey || '');
     setStartAtInput(toLocalDateTimeInput(exam.startAt) || defs.start);
     setEndAtInput(endStr);
     setResultPublishAtInput(pubStr);
@@ -835,6 +864,8 @@ export default function CourseExamManagerModal({
             mode === 'OFFLINE' ? Number(offlineTotalQuestions) || 50 : undefined,
           offlineTotalMarks:
             mode === 'OFFLINE' ? Number(offlineTotalMarks) || 50 : undefined,
+          offlineAnswerKey:
+            mode === 'OFFLINE' ? offlineAnswerKeyInput.toUpperCase().replace(/[^A-F]/g, '') : undefined,
           startAt: mode === 'LIVE' ? new Date(startAtInput).toISOString() : null,
           endAt: mode === 'LIVE' ? new Date(endAtInput).toISOString() : null,
           resultPublishAt:
@@ -879,6 +910,7 @@ export default function CourseExamManagerModal({
 
   const openOfflineResultsEditor = async (examItem: AdminExamItem) => {
     setOfflineExamTarget(examItem);
+    setOfflineModalAnswerKey(examItem.offlineAnswerKey || '');
     setLoadingOfflineRows(true);
     setError(null);
     try {
@@ -1101,6 +1133,7 @@ export default function CourseExamManagerModal({
           credentials: 'same-origin',
           body: JSON.stringify({
             entries: payloadEntries,
+            offlineAnswerKey: offlineModalAnswerKey.toUpperCase().replace(/[^A-F]/g, ''),
           }),
         }
       );
@@ -1110,10 +1143,13 @@ export default function CourseExamManagerModal({
         return;
       }
       const savedTotal = data.savedCount || data.publishedCount || payloadEntries.length;
+      const smsSent = Number(data.smsStats?.sentSmsCount || 0);
       setBanner(
-        `"${targetSnapshot.title}" এর অফলাইন রেজাল্ট ও মেরিট লিস্ট (${savedTotal} জন) প্রকাশিত হয়েছে!`
+        `"${targetSnapshot.title}" এর অফলাইন রেজাল্ট ও মেরিট লিস্ট (${savedTotal} জন) প্রকাশিত হয়েছে!${
+          smsSent > 0 ? ` (${smsSent}টি নম্বরে রেজাল্ট ও উত্তর SMS পাঠানো হয়েছে)` : ''
+        }`
       );
-      setTimeout(() => setBanner(null), 4000);
+      setTimeout(() => setBanner(null), 5000);
       await loadData();
       onExamsChanged?.();
       if (andDownloadPdf) {
@@ -1125,6 +1161,38 @@ export default function CourseExamManagerModal({
       setError('সার্ভারের সাথে সংযোগ ব্যর্থ হয়েছে।');
     } finally {
       setSavingOfflineResults(false);
+    }
+  };
+
+  const handleSendResultSms = async (examItem: AdminExamItem) => {
+    setSendingSmsExamId(examItem.id);
+    setError(null);
+    try {
+      const res = await fetch(
+        `/api/courses/${encodeURIComponent(course.id)}/admin-exams/${encodeURIComponent(
+          examItem.id
+        )}/send-result-sms`,
+        {
+          method: 'POST',
+          headers: authHeaders(true),
+          credentials: 'same-origin',
+          body: JSON.stringify({ forceResend: true }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || 'রেজাল্ট SMS পাঠানো যায়নি।');
+        return;
+      }
+      setBanner(
+        `"${examItem.title}" এর রেজাল্ট + উত্তর (${data.sentSmsCount || 0}টি শিক্ষার্থী ও অভিভাবক নম্বরে) SMS পাঠানো হয়েছে!`
+      );
+      setTimeout(() => setBanner(null), 5000);
+      await loadData();
+    } catch {
+      setError('সার্ভারের সাথে সংযোগ ব্যর্থ হয়েছে।');
+    } finally {
+      setSendingSmsExamId(null);
     }
   };
 
@@ -1441,6 +1509,29 @@ export default function CourseExamManagerModal({
                       onChange={(e) => setOfflineTotalMarks(Number(e.target.value))}
                       className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-slate-900 dark:text-white rounded-xl text-sm font-bold outline-none tabular-nums"
                     />
+                  </div>
+                  <div className="sm:col-span-2 lg:col-span-3">
+                    <label className="text-xs font-bold text-emerald-700 dark:text-emerald-300 block mb-1">
+                      অটো রেজাল্ট SMS Answer Key (যেমন: DBACB...) — ফলাফলের সাথে উত্তর SMS যাবে
+                    </label>
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                      <input
+                        type="text"
+                        value={offlineAnswerKeyInput}
+                        onChange={(e) =>
+                          setOfflineAnswerKeyInput(
+                            e.target.value.toUpperCase().replace(/[^A-F]/g, '')
+                          )
+                        }
+                        placeholder="যেমন: DBACBADBCA..."
+                        className="flex-1 px-3 py-2 bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-slate-900 dark:text-white rounded-xl text-xs font-mono font-bold tracking-widest outline-none"
+                      />
+                      {offlineAnswerKeyInput && (
+                        <span className="px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-300">
+                          SMS Preview: {formatAnswerKeyPreview(offlineAnswerKeyInput)}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </>
               )}
@@ -2069,19 +2160,37 @@ export default function CourseExamManagerModal({
                       )}
 
                       {ex.submissionCount > 0 && (
-                        <button
-                          type="button"
-                          disabled={exportingMeritId === ex.id}
-                          onClick={() => handleDownloadAdminMeritPdf(ex)}
-                          className="w-full py-2 px-3 rounded-xl bg-slate-900 dark:bg-indigo-600 hover:bg-indigo-600 text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
-                        >
-                          {exportingMeritId === ex.id ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Download className="w-3.5 h-3.5" />
+                        <div className="space-y-2">
+                          <button
+                            type="button"
+                            disabled={exportingMeritId === ex.id}
+                            onClick={() => handleDownloadAdminMeritPdf(ex)}
+                            className="w-full py-2 px-3 rounded-xl bg-slate-900 dark:bg-indigo-600 hover:bg-indigo-600 text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                          >
+                            {exportingMeritId === ex.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Download className="w-3.5 h-3.5" />
+                            )}
+                            সবার মেরিট লিস্ট PDF ডাউনলোড ({ex.submissionCount} জন)
+                          </button>
+
+                          {(ex.mode === 'OFFLINE' || (ex.mode === 'LIVE' && ex.meritPublished)) && (
+                            <button
+                              type="button"
+                              disabled={sendingSmsExamId === ex.id}
+                              onClick={() => handleSendResultSms(ex)}
+                              className="w-full py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                            >
+                              {sendingSmsExamId === ex.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Send className="w-3.5 h-3.5" />
+                              )}
+                              রেজাল্ট + উত্তর SMS পাঠান (Student &amp; Parent)
+                            </button>
                           )}
-                          সবার মেরিট লিস্ট PDF ডাউনলোড ({ex.submissionCount} জন)
-                        </button>
+                        </div>
                       )}
                     </div>
                   );
@@ -2123,6 +2232,29 @@ export default function CourseExamManagerModal({
             </div>
 
             <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
+              {/* Offline Exam Answer Key for Auto Result SMS */}
+              <div className="p-4 rounded-2xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/80 space-y-2">
+                <label className="block text-xs font-extrabold text-blue-800 dark:text-blue-300">
+                  রেজাল্ট + Answer Key অটো SMS (শিক্ষার্থী ও অভিভাবকের নম্বরে যাবে)
+                </label>
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                  <input
+                    type="text"
+                    value={offlineModalAnswerKey}
+                    onChange={(e) =>
+                      setOfflineModalAnswerKey(e.target.value.toUpperCase().replace(/[^A-F]/g, ''))
+                    }
+                    placeholder="যেমন: DBACB (১=D, ২=B, ৩=A, ৪=C, ৫=B)"
+                    className="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-800 text-xs font-mono font-bold tracking-widest text-slate-900 dark:text-white outline-none"
+                  />
+                  {offlineModalAnswerKey && (
+                    <span className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-800 text-[11px] font-mono font-bold text-blue-700 dark:text-blue-300">
+                      {formatAnswerKeyPreview(offlineModalAnswerKey)}
+                    </span>
+                  )}
+                </div>
+              </div>
+
               {/* Bulk CSV / Excel Upload & Template Bar */}
               <div className="p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/80 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2.5">

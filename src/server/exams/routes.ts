@@ -2,6 +2,7 @@ import express, { type Request, type Response } from 'express';
 import { verifyCourseAccess } from '../access/accessGuard.ts';
 import { requireFullAdminAuth } from '../admin/authRoutes.ts';
 import { findStudentById, findStudentByRoll } from '../students/authStore.ts';
+import { dispatchCustomSms } from '../otp/senderConfig.ts';
 import {
   type CourseExamRecord,
   type ExamQuestionRecord,
@@ -11,21 +12,28 @@ import {
   computeLiveExamMeritList,
   createExamId,
   createSubmissionId,
+  formatAnswerKeySmsSegment,
   formatExamDateTimeBn,
   getCachedExamQuestionProjection,
   getLiveWindowStatus,
   getResultPublishIso,
   isLiveResultPublished,
+  markExamSubmissionSmsSent,
   readAllExams,
   readCourseExams,
   readCourseSubmissions,
   readExamById,
   readExamSubmissions,
   readUserExamSubmissions,
+  updateExamOfflineAnswerKey,
   upsertOfflineSubmissions,
   withExamsLock,
 } from './store.ts';
-import { getUserEnrollments, listAllEnrollments } from '../payments/store.ts';
+import {
+  getCourseFromCatalog,
+  getUserEnrollments,
+  listAllEnrollments,
+} from '../payments/store.ts';
 import { broadcastNotification } from '../notifications/store.ts';
 
 function sanitizeQuestions(rawQuestions: unknown[]): ExamQuestionRecord[] {
@@ -77,6 +85,140 @@ export function syncActiveLiveExamNotifications(nowMs = Date.now()): void {
   }
 }
 
+function normalizeSmsTargetPhone(raw: string | undefined | null): string | null {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return null;
+  const digits = trimmed.replace(/[^\d]/g, '');
+  if (/^8801[3-9]\d{8}$/.test(digits)) {
+    return digits.slice(2); // 01XXXXXXXXX
+  }
+  if (/^01[3-9]\d{8}$/.test(digits)) {
+    return digits;
+  }
+  if (digits.length >= 10 && digits.length <= 15) {
+    return digits;
+  }
+  return null;
+}
+
+export async function dispatchResultSmsForExam(
+  examId: string,
+  onlySubmissionIds?: string[],
+  forceResend = false
+): Promise<{
+  sentSmsCount: number;
+  liveGatewayCount: number;
+  studentCount: number;
+  skippedNoPhone: number;
+}> {
+  const exam = readAllExams().find((e) => e.id === examId);
+  if (!exam || exam.mode === 'PRACTICE' || !isLiveResultPublished(exam)) {
+    return { sentSmsCount: 0, liveGatewayCount: 0, studentCount: 0, skippedNoPhone: 0 };
+  }
+
+  const allSubs = readExamSubmissions(exam.id);
+  if (allSubs.length === 0) {
+    return { sentSmsCount: 0, liveGatewayCount: 0, studentCount: 0, skippedNoPhone: 0 };
+  }
+
+  const alreadySent = new Set(exam.smsSentSubmissionIds || []);
+  const onlySet = onlySubmissionIds ? new Set(onlySubmissionIds) : null;
+  const targetSubs = allSubs.filter((sub) => {
+    if (onlySet && !onlySet.has(sub.id)) return false;
+    if (!forceResend && alreadySent.has(sub.id)) return false;
+    return true;
+  });
+
+  if (targetSubs.length === 0) {
+    return { sentSmsCount: 0, liveGatewayCount: 0, studentCount: 0, skippedNoPhone: 0 };
+  }
+
+  const meritList = computeAdminExamMeritList(exam);
+  const courseTitle = getCourseFromCatalog(exam.courseId)?.title || 'Unknown Of Physics';
+  const ansSegment = formatAnswerKeySmsSegment(exam.questions, exam.offlineAnswerKey);
+
+  let sentSmsCount = 0;
+  let liveGatewayCount = 0;
+  let skippedNoPhone = 0;
+  const processedSubIds: string[] = [];
+
+  for (const sub of targetSubs) {
+    const student =
+      findStudentById(sub.userId) ||
+      (sub.studentId ? findStudentByRoll(sub.studentId) : null);
+
+    const phones = new Set<string>();
+    const p1 = normalizeSmsTargetPhone(student?.phone);
+    const p2 = normalizeSmsTargetPhone(student?.parentPhone);
+    if (p1) phones.add(p1);
+    if (p2) phones.add(p2);
+
+    processedSubIds.push(sub.id);
+    if (phones.size === 0) {
+      skippedNoPhone += 1;
+      continue;
+    }
+
+    const meritRow = meritList.find(
+      (m) =>
+        m.userId === sub.userId ||
+        (sub.studentId &&
+          m.studentId &&
+          m.studentId.trim().toUpperCase() === sub.studentId.trim().toUpperCase())
+    );
+    const studentName = student?.full_name || sub.userName || 'Student';
+    const rollText = sub.studentId ? ` (${sub.studentId})` : '';
+    const rankText = meritRow ? ` | Merit #${meritRow.rank}/${meritList.length}` : '';
+    const ansText = ansSegment ? ` | Ans: ${ansSegment}` : '';
+    const message = `Result: ${courseTitle} - ${exam.title} | ${studentName}${rollText}: ${sub.score}/${sub.totalMarks} | Correct:${sub.correctCount} Wrong:${sub.wrongCount}${rankText}${ansText}`;
+
+    for (const toPhone of phones) {
+      try {
+        const res = await dispatchCustomSms({
+          toPhone,
+          message,
+          portalLabel: 'Unknown Of Physics Result',
+        });
+        sentSmsCount += 1;
+        if (res.deliveredVia === 'SMS_GATEWAY') {
+          liveGatewayCount += 1;
+        }
+      } catch {
+        // continue delivering to remaining numbers
+      }
+    }
+  }
+
+  await markExamSubmissionSmsSent(exam.id, processedSubIds);
+  return {
+    sentSmsCount,
+    liveGatewayCount,
+    studentCount: targetSubs.length,
+    skippedNoPhone,
+  };
+}
+
+export async function syncPublishedExamResultSmsSweep(nowMs = Date.now()): Promise<number> {
+  const exams = readAllExams();
+  let totalSent = 0;
+  for (const exam of exams) {
+    if (exam.mode !== 'LIVE' && exam.mode !== 'OFFLINE') continue;
+    if (!isLiveResultPublished(exam, nowMs)) continue;
+    const subs = readExamSubmissions(exam.id);
+    if (subs.length === 0) continue;
+    const sentSet = new Set(exam.smsSentSubmissionIds || []);
+    const hasUnsent = subs.some((s) => !sentSet.has(s.id));
+    if (!hasUnsent) continue;
+    try {
+      const outcome = await dispatchResultSmsForExam(exam.id);
+      totalSent += outcome.sentSmsCount;
+    } catch {
+      // non-fatal
+    }
+  }
+  return totalSent;
+}
+
 export function createExamsRouter() {
   const router = express.Router({ mergeParams: true });
 
@@ -110,6 +252,8 @@ export function createExamsRouter() {
         totalMarks: projection.totalMarks,
         questionCount: qCount,
         submissionCount: subs.length,
+        offlineAnswerKey: exam.offlineAnswerKey || '',
+        lastResultSmsAt: exam.lastResultSmsAt || null,
         createdAt: exam.createdAt,
       };
     });
@@ -571,6 +715,10 @@ export function createExamsRouter() {
           return res.status(400).json({ error: 'সঠিক ফরম্যাটে অন্তত ১ জন শিক্ষার্থীর নম্বর দিন।' });
         }
 
+        if (typeof req.body?.offlineAnswerKey === 'string') {
+          await updateExamOfflineAnswerKey(courseId, exam.id, req.body.offlineAnswerKey);
+        }
+
         await upsertOfflineSubmissions(courseId, exam.id, sanitizedRecords);
         const updatedExam = readExamById(courseId, exam.id) || exam;
         const meritList = computeAdminExamMeritList(updatedExam);
@@ -584,14 +732,68 @@ export function createExamsRouter() {
           dedupeKey: `offline-result:${updatedExam.id}`,
         });
 
+        const smsStats = await dispatchResultSmsForExam(
+          updatedExam.id,
+          sanitizedRecords.map((r) => r.id),
+          true
+        ).catch(() => ({
+          sentSmsCount: 0,
+          liveGatewayCount: 0,
+          studentCount: sanitizedRecords.length,
+          skippedNoPhone: 0,
+        }));
+
         return res.json({
           savedCount: sanitizedRecords.length,
           publishedCount: sanitizedRecords.length,
           meritList,
+          smsStats,
         });
       } catch (err) {
         console.error('[Offline Results Error]', err);
         return res.status(500).json({ error: 'অফলাইন ফলাফল সংরক্ষণ করা যায়নি।' });
+      }
+    }
+  );
+
+  // Admin: manually dispatch/resend Result SMS (with formatted answer key) to student & parent phones
+  router.post(
+    '/:courseId/admin-exams/:examId/send-result-sms',
+    requireFullAdminAuth,
+    async (req: Request, res: Response) => {
+      try {
+        const { courseId, examId } = req.params;
+        const exam = readExamById(courseId, examId);
+        if (!exam) {
+          return res.status(404).json({ error: 'পরীক্ষাটি খুঁজে পাওয়া যায়নি।' });
+        }
+        if (exam.mode === 'PRACTICE') {
+          return res
+            .status(400)
+            .json({ error: 'Practice পরীক্ষার জন্য অটো রেজাল্ট SMS প্রযোজ্য নয়।' });
+        }
+        if (!isLiveResultPublished(exam)) {
+          return res
+            .status(400)
+            .json({ error: 'রেজাল্ট এখনো প্রকাশিত হয়নি — প্রকাশের পর SMS পাঠানো যাবে।' });
+        }
+        if (typeof req.body?.offlineAnswerKey === 'string') {
+          await updateExamOfflineAnswerKey(courseId, exam.id, req.body.offlineAnswerKey);
+        }
+        const forceResend = Boolean(req.body?.forceResend ?? true);
+        const stats = await dispatchResultSmsForExam(exam.id, undefined, forceResend);
+        const refreshed = readExamById(courseId, examId) || exam;
+        return res.json({
+          ok: true,
+          answerKeyPreview: formatAnswerKeySmsSegment(
+            refreshed.questions,
+            refreshed.offlineAnswerKey
+          ),
+          ...stats,
+        });
+      } catch (err) {
+        console.error('[Send Result SMS Error]', err);
+        return res.status(500).json({ error: 'রেজাল্ট SMS পাঠাতে সমস্যা হয়েছে।' });
       }
     }
   );
@@ -683,6 +885,11 @@ export function createExamsRouter() {
         }
       }
 
+      const cleanOfflineAnswerKey =
+        mode === 'OFFLINE' && typeof body.offlineAnswerKey === 'string'
+          ? body.offlineAnswerKey.toUpperCase().replace(/[^A-F]/g, '') || undefined
+          : undefined;
+
       const nowIso = new Date().toISOString();
       const savedExam = await withExamsLock((state) => {
         const existingIdx = body.id
@@ -704,6 +911,10 @@ export function createExamsRouter() {
             negativeMarkPerWrong,
             offlineTotalQuestions,
             offlineTotalMarks,
+            offlineAnswerKey:
+              mode === 'OFFLINE'
+                ? cleanOfflineAnswerKey ?? state.exams[existingIdx].offlineAnswerKey
+                : state.exams[existingIdx].offlineAnswerKey,
             questions,
             updatedAt: nowIso,
           };
@@ -727,6 +938,7 @@ export function createExamsRouter() {
           offlineTotalQuestions,
           offlineTotalMarks,
           offlinePublished: mode === 'OFFLINE' ? true : undefined,
+          offlineAnswerKey: cleanOfflineAnswerKey,
           questions,
           createdAt: nowIso,
           updatedAt: nowIso,
@@ -989,6 +1201,10 @@ export function createExamsRouter() {
           submission: null,
           solutions: null,
         });
+      }
+
+      if (exam.mode === 'LIVE') {
+        void dispatchResultSmsForExam(exam.id, [outcome.submission.id]).catch(() => undefined);
       }
 
       return res.json({

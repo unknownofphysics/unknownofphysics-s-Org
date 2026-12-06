@@ -51,7 +51,7 @@ export const InvoiceTemplate = React.forwardRef<HTMLDivElement, InvoiceProps>(
       numericRaw === '৳0';
     const displayAmount = isFree ? '৳0 (Free)' : `৳${numericRaw.replace(/^৳/, '')}`;
     const hasGroupDetails = Boolean(groupJoinCode || fbGroupUrl || telegramGroupUrl);
-    const resolvedLogo = (logoUrl && logoUrl.trim()) || '/logo.png';
+    const resolvedLogo = logoUrl && logoUrl.trim() && logoUrl.trim() !== '/logo.png' ? logoUrl.trim() : '';
     const mailText = (officialEmail && officialEmail.trim()) || 'contact@unknownofphysics.com';
     const phoneText = (officialPhone && officialPhone.trim()) || '+880 1XXX-XXXXXX';
 
@@ -73,11 +73,15 @@ export const InvoiceTemplate = React.forwardRef<HTMLDivElement, InvoiceProps>(
         <div className="bg-slate-950 text-white px-11 py-9 flex items-start justify-between gap-6 border-b-4 border-blue-600">
           <div className="flex items-center gap-4">
             <div className="w-14 h-14 bg-white rounded-2xl flex items-center justify-center shrink-0 overflow-hidden border border-slate-700 p-1">
-              <img
-                src={resolvedLogo}
-                alt="Unknown Of Physics"
-                className="w-full h-full object-contain"
-              />
+              {resolvedLogo ? (
+                <img
+                  src={resolvedLogo}
+                  alt="Unknown Of Physics"
+                  className="w-full h-full object-contain"
+                />
+              ) : (
+                <span className="font-black text-lg text-slate-900">UP</span>
+              )}
             </div>
             <div>
               <h1 className="text-2xl font-extrabold tracking-tight uppercase">
@@ -318,8 +322,11 @@ export const StudentCardTemplate = React.forwardRef<HTMLDivElement, StudentIdPro
     },
     ref
   ) => {
-    const resolvedLogo = (logoUrl && logoUrl.trim()) || '/logo.png';
-    const resolvedBackLogo = (backLogoUrl && backLogoUrl.trim()) || resolvedLogo;
+    const resolvedLogo = logoUrl && logoUrl.trim() && logoUrl.trim() !== '/logo.png' ? logoUrl.trim() : '';
+    const resolvedBackLogo =
+      backLogoUrl && backLogoUrl.trim() && backLogoUrl.trim() !== '/logo.png'
+        ? backLogoUrl.trim()
+        : resolvedLogo;
     const fixedMail = (officialEmail && officialEmail.trim()) || 'contact@unknownofphysics.com';
     const fixedNumber = (officialPhone && officialPhone.trim()) || '+880 1XXX-XXXXXX';
     const rollValue = id || 'UOP-00000';
@@ -342,11 +349,15 @@ export const StudentCardTemplate = React.forwardRef<HTMLDivElement, StudentIdPro
           <div className="h-[84px] px-9 bg-[#0e162a] border-b border-[#19243d] flex items-center justify-between gap-4 shrink-0">
             <div className="flex items-center gap-4">
               <div className="w-[52px] h-[52px] bg-white rounded-2xl p-1.5 flex items-center justify-center shrink-0 border border-[#24375c] shadow-sm overflow-hidden">
-                <img
-                  src={resolvedLogo}
-                  alt="Unknown Of Physics Logo"
-                  className="w-full h-full object-contain"
-                />
+                {resolvedLogo ? (
+                  <img
+                    src={resolvedLogo}
+                    alt="Unknown Of Physics Logo"
+                    className="w-full h-full object-contain"
+                  />
+                ) : (
+                  <span className="font-black text-lg text-slate-900">UP</span>
+                )}
               </div>
               <div>
                 <h1 className="text-[22px] font-black tracking-tight uppercase text-white leading-tight">
@@ -544,11 +555,15 @@ export const StudentCardTemplate = React.forwardRef<HTMLDivElement, StudentIdPro
           <div className="h-[84px] px-9 bg-[#0e162a] border-b border-[#19243d] flex items-center justify-between gap-4 shrink-0">
             <div className="flex items-center gap-4">
               <div className="w-[52px] h-[52px] bg-white rounded-2xl p-1.5 flex items-center justify-center shrink-0 border border-[#24375c] shadow-sm overflow-hidden">
-                <img
-                  src={resolvedLogo}
-                  alt="Unknown Of Physics Logo"
-                  className="w-full h-full object-contain"
-                />
+                {resolvedLogo ? (
+                  <img
+                    src={resolvedLogo}
+                    alt="Unknown Of Physics Logo"
+                    className="w-full h-full object-contain"
+                  />
+                ) : (
+                  <span className="font-black text-lg text-slate-900">UP</span>
+                )}
               </div>
               <div>
                 <h2 className="text-[22px] font-black tracking-tight uppercase text-white leading-tight">
@@ -573,11 +588,15 @@ export const StudentCardTemplate = React.forwardRef<HTMLDivElement, StudentIdPro
           {/* Centered Back Logo, Optional Custom Text & Exact Equal-Width Brand + Multi-Color Tagline */}
           <div className="flex-1 bg-[#020618] px-12 py-5 flex flex-col items-center justify-center text-center gap-3.5 min-h-0">
             <div className="w-[92px] h-[92px] rounded-2xl bg-white p-2 border-2 border-[#27467a] shadow-xl flex items-center justify-center overflow-hidden shrink-0">
-              <img
-                src={resolvedBackLogo}
-                alt="Unknown Of Physics Logo"
-                className="w-full h-full object-contain"
-              />
+              {resolvedBackLogo ? (
+                <img
+                  src={resolvedBackLogo}
+                  alt="Unknown Of Physics Logo"
+                  className="w-full h-full object-contain"
+                />
+              ) : (
+                <span className="font-black text-3xl text-slate-900">UP</span>
+              )}
             </div>
 
             {backText && backText.trim() && (

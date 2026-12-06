@@ -172,7 +172,9 @@ export function upsertCouponRule(input: {
   discountType?: 'PERCENT' | 'FIXED';
   discountValue: number;
   maxDiscountBdt?: number | null;
+  appliesTo?: 'ALL' | 'COURSES' | 'BOOKS';
   courseIds?: string[];
+  bookIds?: string[];
   label?: string;
   isActive?: boolean;
 }): CouponRule {
@@ -204,6 +206,12 @@ export function upsertCouponRule(input: {
 
   const normalizedCourseIds =
     input.courseIds !== undefined ? normalizeCourseIds(input.courseIds) : undefined;
+  const normalizedBookIds =
+    input.bookIds !== undefined ? normalizeCourseIds(input.bookIds) : undefined;
+  const appliesTo: 'ALL' | 'COURSES' | 'BOOKS' =
+    input.appliesTo === 'COURSES' || input.appliesTo === 'BOOKS'
+      ? input.appliesTo
+      : 'ALL';
 
   const autoLabel =
     input.label?.trim() ||
@@ -224,10 +232,15 @@ export function upsertCouponRule(input: {
       discountType,
       discountValue,
       maxDiscountBdt: maxCap,
+      appliesTo: input.appliesTo !== undefined ? appliesTo : current.coupons[existingIdx].appliesTo || 'ALL',
       courseIds:
         normalizedCourseIds !== undefined
           ? normalizedCourseIds
           : current.coupons[existingIdx].courseIds || [],
+      bookIds:
+        normalizedBookIds !== undefined
+          ? normalizedBookIds
+          : current.coupons[existingIdx].bookIds || [],
       label: autoLabel,
       isActive:
         typeof input.isActive === 'boolean'
@@ -245,7 +258,9 @@ export function upsertCouponRule(input: {
       discountType,
       discountValue,
       maxDiscountBdt: maxCap,
+      appliesTo,
       courseIds: normalizedCourseIds || [],
+      bookIds: normalizedBookIds || [],
       label: autoLabel,
       isActive: typeof input.isActive === 'boolean' ? input.isActive : true,
       createdAt: nowIso,
@@ -262,7 +277,13 @@ export function upsertCouponRule(input: {
 
 export function toggleCouponRule(
   couponId: string,
-  patch: { isActive?: boolean; discountValue?: number; courseIds?: string[] }
+  patch: {
+    isActive?: boolean;
+    discountValue?: number;
+    appliesTo?: 'ALL' | 'COURSES' | 'BOOKS';
+    courseIds?: string[];
+    bookIds?: string[];
+  }
 ): CouponRule | null {
   const current = loadCouponsState();
   const idx = current.coupons.findIndex((c) => c.id === couponId);
@@ -271,7 +292,12 @@ export function toggleCouponRule(
   const target = { ...current.coupons[idx] };
   if (typeof patch.isActive === 'boolean') {
     target.isActive = patch.isActive;
-  } else if (typeof patch.discountValue !== 'number' && patch.courseIds === undefined) {
+  } else if (
+    typeof patch.discountValue !== 'number' &&
+    patch.courseIds === undefined &&
+    patch.bookIds === undefined &&
+    patch.appliesTo === undefined
+  ) {
     target.isActive = !target.isActive;
   }
 
@@ -286,8 +312,16 @@ export function toggleCouponRule(
         : `৳${target.discountValue} ফ্ল্যাট ছাড়`;
   }
 
+  if (patch.appliesTo === 'ALL' || patch.appliesTo === 'COURSES' || patch.appliesTo === 'BOOKS') {
+    target.appliesTo = patch.appliesTo;
+  }
+
   if (patch.courseIds !== undefined) {
     target.courseIds = normalizeCourseIds(patch.courseIds);
+  }
+
+  if (patch.bookIds !== undefined) {
+    target.bookIds = normalizeCourseIds(patch.bookIds);
   }
 
   target.updatedAt = new Date().toISOString();
@@ -519,8 +553,17 @@ export function computeCourseExpiryDate(
 export function calculatePromoPricing(
   originalPrice: number,
   promoCode?: string,
-  courseId?: string
+  targetOrCourseId?: string | { courseId?: string; bookId?: string }
 ): PromoValidationResult {
+  const courseId =
+    typeof targetOrCourseId === 'string'
+      ? targetOrCourseId
+      : targetOrCourseId?.courseId;
+  const bookId =
+    typeof targetOrCourseId === 'object' && targetOrCourseId
+      ? targetOrCourseId.bookId
+      : undefined;
+
   const couponState = loadCouponsState();
   const cleanCode = (promoCode || '').trim().toUpperCase();
 
@@ -563,7 +606,43 @@ export function calculatePromoPricing(
     };
   }
 
-  if (Array.isArray(coupon.courseIds) && coupon.courseIds.length > 0) {
+  const scope = coupon.appliesTo || 'ALL';
+  if (bookId && scope === 'COURSES') {
+    return {
+      valid: false,
+      couponsEnabled: true,
+      code: cleanCode,
+      originalPrice,
+      discountAmount: 0,
+      payableAmount: originalPrice,
+      message: `কুপন কোড "${cleanCode}" শুধুমাত্র কোর্সের জন্য প্রযোজ্য।`,
+    };
+  }
+  if (courseId && !bookId && scope === 'BOOKS') {
+    return {
+      valid: false,
+      couponsEnabled: true,
+      code: cleanCode,
+      originalPrice,
+      discountAmount: 0,
+      payableAmount: originalPrice,
+      message: `কুপন কোড "${cleanCode}" শুধুমাত্র বুক শপের জন্য প্রযোজ্য।`,
+    };
+  }
+
+  if (bookId) {
+    if (Array.isArray(coupon.bookIds) && coupon.bookIds.length > 0 && !coupon.bookIds.includes(bookId)) {
+      return {
+        valid: false,
+        couponsEnabled: true,
+        code: cleanCode,
+        originalPrice,
+        discountAmount: 0,
+        payableAmount: originalPrice,
+        message: `কুপন কোড "${cleanCode}" এই বইয়ের জন্য প্রযোজ্য নয়।`,
+      };
+    }
+  } else if (Array.isArray(coupon.courseIds) && coupon.courseIds.length > 0) {
     if (!courseId || !coupon.courseIds.includes(courseId)) {
       return {
         valid: false,

@@ -27,7 +27,7 @@ export default function AdminLoginPage() {
   const [adminEmail, setAdminEmail] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [setupEmail, setSetupEmail] = useState('msmehedihasan67.edu@gmail.com');
+  const [setupEmail, setSetupEmail] = useState('');
   const [setupPhone, setSetupPhone] = useState('');
   const [setupConfirmPassword, setSetupConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);

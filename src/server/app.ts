@@ -3,12 +3,13 @@ import express from "express";
 import compression from "compression";
 import { createPaymentsRouter } from "./payments/routes.ts";
 import { createCoursesRouter } from "./courses/routes.ts";
-import { createExamsRouter } from "./exams/routes.ts";
+import { createExamsRouter, syncPublishedExamResultSmsSweep } from "./exams/routes.ts";
 import { createMentorsRouter } from "./mentors/routes.ts";
 import { createAdminAuthRouter } from "./admin/authRoutes.ts";
 import { createStudentAuthRouter } from "./students/authRoutes.ts";
 import { createNotificationsRouter } from "./notifications/routes.ts";
 import { createRoutinesRouter } from "./routines/routes.ts";
+import { createShopRouter } from "./shop/routes.ts";
 import { expireDueEnrollmentsBatch } from "./access/accessGuard.ts";
 import {
   flushCloudSyncNow,
@@ -120,12 +121,13 @@ export function createApiApp(): express.Express {
     }
     try {
       const result = await expireDueEnrollmentsBatch();
+      const resultSmsSent = await syncPublishedExamResultSmsSweep().catch(() => 0);
       if (hasPendingCloudSync()) {
         await flushCloudSyncNow();
       }
       return res
         .setHeader("Cache-Control", "no-store, private")
-        .json({ ok: true, ...result });
+        .json({ ok: true, resultSmsSent, ...result });
     } catch (err) {
       console.error("[Cron Expire Error]", err);
       return res.status(500).json({ error: "Failed to run expiration batch" });
@@ -138,6 +140,7 @@ export function createApiApp(): express.Express {
   app.use("/api/routines", createRoutinesRouter());
   app.use("/api/payments", createPaymentsRouter());
   app.use("/api/mentors", createMentorsRouter());
+  app.use("/api/shop", createShopRouter());
   app.use("/api/courses", createExamsRouter());
   app.use("/api/courses", createCoursesRouter());
 

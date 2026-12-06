@@ -57,6 +57,7 @@ export default function Navbar() {
   const navLinks = [
     { to: '/', label: 'Home' },
     { to: '/courses', label: 'Courses' },
+    { to: '/shop', label: 'Shop' },
     { to: '/routine', label: 'Routine' },
     { to: '/study-room', label: 'Study Room' },
     { to: '/instructor', label: 'Instructors' },
@@ -66,7 +67,7 @@ export default function Navbar() {
   const isActive = (path: string) =>
     path === '/' ? location.pathname === '/' : location.pathname.startsWith(path);
 
-  const resolvedLogoSrc = logoUrl || '/logo.png';
+  const resolvedLogoSrc = logoUrl && logoUrl !== '/logo.png' ? logoUrl : '';
 
   return (
     <>
@@ -79,7 +80,7 @@ export default function Navbar() {
           className="flex items-center gap-2.5 sm:gap-3 shrink-0 group"
         >
           <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-slate-900 dark:bg-slate-800 text-white flex items-center justify-center overflow-hidden border border-slate-800 dark:border-slate-700 shadow-sm shrink-0">
-            {!logoError ? (
+            {resolvedLogoSrc && !logoError ? (
               <img
                 src={resolvedLogoSrc}
                 alt="Unknown Of Physics"

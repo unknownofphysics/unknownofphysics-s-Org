@@ -50,10 +50,10 @@ export const MOCK_LESSONS = [
 export const MOCK_MENTORS = [
   {
     id: 'm-1',
-    name: 'Mehedi Hasan Sweet',
-    role: 'Founder & Lead Science Instructor',
+    name: 'Lead Science Instructor',
+    role: 'Academic Lead & Science Mentor',
     bio: 'Passionate about unveiling the mysteries of science through intuitive, visual education.',
-    imageUrl: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Mehedi',
+    imageUrl: 'https://api.dicebear.com/7.x/avataaars/svg?seed=ScienceMentor',
     specialties: ['Academic Science', 'Analytical Problem Solving', 'Admission Prep'],
     affiliation: 'Unknown Of Physics'
   }

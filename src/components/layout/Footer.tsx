@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Facebook,
@@ -6,21 +6,14 @@ import {
   Mail,
   MapPin,
   Phone,
-  ChevronLeft,
-  ChevronRight,
-  ExternalLink,
-  Images,
   FileCheck2,
   Building2,
 } from 'lucide-react';
 import {
   BranchContactItem,
   DEFAULT_SITE_SETTINGS,
-  FooterSlideItem,
   loadSettingsSynced,
-  sanitizeExternalUrl,
 } from '../../lib/catalogSync';
-import { DEFAULT_FOOTER_CAROUSEL_SLIDES } from '../../lib/defaultShowcaseMedia';
 import ThemeSwitcher from '../theme/ThemeSwitcher';
 
 const SECRET_ADMIN_PATH = '/uop-vault-9x7k';
@@ -28,9 +21,8 @@ const SECRET_ADMIN_PATH = '/uop-vault-9x7k';
 export default function Footer() {
   const [siteSettings, setSiteSettings] = useState(DEFAULT_SITE_SETTINGS);
   const [logoError, setLogoError] = useState(false);
-  const [slideIndex, setSlideIndex] = useState(0);
-  const [carouselPaused, setCarouselPaused] = useState(false);
-  const [brokenSlides, setBrokenSlides] = useState<Record<string, boolean>>({});
+  const [ownerImgError, setOwnerImgError] = useState(false);
+  const [devImgError, setDevImgError] = useState(false);
   const navigate = useNavigate();
   const tapCountRef = useRef(0);
   const tapTimerRef = useRef<number | null>(null);
@@ -42,6 +34,8 @@ export default function Footer() {
         if (!active) return;
         setSiteSettings({ ...DEFAULT_SITE_SETTINGS, ...settings });
         setLogoError(false);
+        setOwnerImgError(false);
+        setDevImgError(false);
       });
     };
     syncSettings();
@@ -60,40 +54,6 @@ export default function Footer() {
     };
   }, [navigate]);
 
-  const footerSlides: FooterSlideItem[] = useMemo(() => {
-    if (Array.isArray(siteSettings.footerSlides)) {
-      return siteSettings.footerSlides.filter(
-        (s) => s && typeof s.imageUrl === 'string' && sanitizeExternalUrl(s.imageUrl)
-      );
-    }
-    return DEFAULT_FOOTER_CAROUSEL_SLIDES;
-  }, [siteSettings.footerSlides]);
-
-  useEffect(() => {
-    if (slideIndex >= footerSlides.length && footerSlides.length > 0) {
-      setSlideIndex(0);
-    }
-  }, [slideIndex, footerSlides.length]);
-
-  useEffect(() => {
-    if (carouselPaused || footerSlides.length <= 1) return;
-    if (
-      typeof window !== 'undefined' &&
-      window.matchMedia &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ) {
-      return;
-    }
-    const intervalMs = Math.max(
-      2500,
-      Number(siteSettings.footerCarouselIntervalMs) || 4500
-    );
-    const timer = window.setInterval(() => {
-      setSlideIndex((prev) => (prev + 1) % footerSlides.length);
-    }, intervalMs);
-    return () => window.clearInterval(timer);
-  }, [carouselPaused, footerSlides.length, siteSettings.footerCarouselIntervalMs]);
-
   const handleCopyrightTap = () => {
     tapCountRef.current += 1;
     if (tapTimerRef.current) {
@@ -110,155 +70,20 @@ export default function Footer() {
   };
 
   const resolvedLogoSrc =
-    (typeof siteSettings.logoUrl === 'string' && siteSettings.logoUrl.trim()) || '/logo.png';
-
-  const activeSlide = footerSlides[slideIndex] || footerSlides[0];
-
-  const handleOpenSlideLink = (linkUrl?: string) => {
-    const safe = sanitizeExternalUrl(linkUrl);
-    if (!safe) return;
-    if (safe.startsWith('/')) {
-      navigate(safe);
-    } else {
-      window.open(safe, '_blank', 'noopener,noreferrer');
-    }
-  };
+    typeof siteSettings.logoUrl === 'string' &&
+    siteSettings.logoUrl.trim() &&
+    siteSettings.logoUrl.trim() !== '/logo.png'
+      ? siteSettings.logoUrl.trim()
+      : '';
 
   return (
     <footer className="bg-slate-950 text-slate-400 border-t border-slate-800">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-14 space-y-10">
-        {/* Customizable Auto-Rotating Footer Showcase Carousel */}
-        {footerSlides.length > 0 && activeSlide && (
-          <section
-            aria-label="Footer Highlights Carousel"
-            onMouseEnter={() => setCarouselPaused(true)}
-            onMouseLeave={() => setCarouselPaused(false)}
-            className="relative rounded-2xl overflow-hidden bg-[#060810] border border-slate-800/90 shadow-2xl"
-          >
-            <div className="relative h-[230px] sm:h-[310px] md:h-[360px] w-full overflow-hidden">
-              {footerSlides.map((slide, idx) => {
-                const isActive = idx === slideIndex;
-                const safeImg = sanitizeExternalUrl(slide.imageUrl);
-                const isBroken = brokenSlides[slide.id];
-                return (
-                  <div
-                    key={slide.id}
-                    aria-hidden={!isActive}
-                    className={`absolute inset-0 transition-all duration-700 ease-out ${
-                      isActive
-                        ? 'opacity-100 scale-100 z-10 pointer-events-auto'
-                        : 'opacity-0 scale-[1.01] z-0 pointer-events-none'
-                    }`}
-                  >
-                    {!isBroken && safeImg ? (
-                      <img
-                        src={safeImg}
-                        alt={slide.title || `Footer showcase slide ${idx + 1}`}
-                        referrerPolicy="no-referrer"
-                        onError={() =>
-                          setBrokenSlides((prev) => ({ ...prev, [slide.id]: true }))
-                        }
-                        className="relative z-10 w-full h-full object-cover object-center"
-                      />
-                    ) : (
-                      <div className="w-full h-full bg-gradient-to-br from-slate-900 via-[#121625] to-slate-950 flex flex-col items-center justify-center p-6">
-                        <Images className="w-8 h-8 text-rose-400 mb-2" />
-                        <p className="text-sm font-bold text-white">
-                          {slide.title || 'Unknown Of Physics'}
-                        </p>
-                      </div>
-                    )}
-                    <div className="absolute inset-x-0 bottom-0 h-28 z-10 bg-gradient-to-t from-slate-950/95 via-slate-950/50 to-transparent pointer-events-none" />
-                  </div>
-                );
-              })}
-
-              {/* Overlay Caption & Action */}
-              <div className="absolute inset-x-0 bottom-0 z-20 p-5 sm:p-7 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-                <div className="min-w-0 max-w-2xl">
-                  <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-rose-400 mb-1 tabular-nums">
-                    Featured Spotlight &middot; {String(slideIndex + 1).padStart(2, '0')} /{' '}
-                    {String(footerSlides.length).padStart(2, '0')}
-                  </p>
-                  {activeSlide.title && (
-                    <h3 className="text-base sm:text-xl font-extrabold text-white tracking-tight truncate">
-                      {activeSlide.title}
-                    </h3>
-                  )}
-                  {activeSlide.subtitle && (
-                    <p className="text-xs sm:text-sm text-slate-300 mt-0.5 line-clamp-1">
-                      {activeSlide.subtitle}
-                    </p>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  {sanitizeExternalUrl(activeSlide.linkUrl) && (
-                    <button
-                      type="button"
-                      onClick={() => handleOpenSlideLink(activeSlide.linkUrl)}
-                      className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                    >
-                      <span>Explore</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                  {footerSlides.length > 1 && (
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSlideIndex(
-                            (prev) => (prev - 1 + footerSlides.length) % footerSlides.length
-                          )
-                        }
-                        aria-label="Previous footer slide"
-                        className="w-9 h-9 rounded-full bg-black/60 hover:bg-black/90 text-white border border-white/20 flex items-center justify-center transition-colors"
-                      >
-                        <ChevronLeft className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSlideIndex((prev) => (prev + 1) % footerSlides.length)
-                        }
-                        aria-label="Next footer slide"
-                        className="w-9 h-9 rounded-full bg-black/60 hover:bg-black/90 text-white border border-white/20 flex items-center justify-center transition-colors"
-                      >
-                        <ChevronRight className="w-4 h-4" />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Bottom Slide Progress Bars */}
-              {footerSlides.length > 1 && (
-                <div className="absolute top-3.5 right-4 z-20 flex items-center gap-1.5">
-                  {footerSlides.map((s, idx) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      aria-label={`Footer slide ${idx + 1}`}
-                      onClick={() => setSlideIndex(idx)}
-                      className={`h-1.5 rounded-full transition-all ${
-                        idx === slideIndex
-                          ? 'w-7 bg-rose-500'
-                          : 'w-3 bg-white/35 hover:bg-white/65'
-                      }`}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
-          </section>
-        )}
-
         {/* Top Row: Brand & Platform Navigation */}
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6 pb-8 border-b border-slate-800/80">
           <div className="flex items-start gap-3.5 max-w-md">
             <div className="w-11 h-11 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center overflow-hidden shrink-0">
-              {!logoError ? (
+              {resolvedLogoSrc && !logoError ? (
                 <img
                   src={resolvedLogoSrc}
                   alt="Unknown Of Physics"
@@ -286,6 +111,9 @@ export default function Footer() {
             <Link to="/courses" className="hover:text-white transition-colors">
               All Courses
             </Link>
+            <Link to="/shop" className="hover:text-white transition-colors">
+              Book Shop
+            </Link>
             <Link to="/routine" className="hover:text-white transition-colors">
               Routine
             </Link>
@@ -305,17 +133,19 @@ export default function Footer() {
         <div className="max-w-4xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-6 items-center text-center py-2">
           {/* Founder */}
           <div className="flex flex-col items-center space-y-2.5 bg-slate-900/60 border border-slate-800/90 rounded-2xl p-6">
-            <img
-              src={siteSettings.ownerImage}
-              alt={siteSettings.ownerName}
-              referrerPolicy="no-referrer"
-              onError={(e) => {
-                e.currentTarget.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(
-                  siteSettings.ownerName
-                )}`;
-              }}
-              className="w-16 h-16 rounded-full border-2 border-blue-500/40 object-cover bg-slate-800 shadow-lg"
-            />
+            {siteSettings.ownerImage && !ownerImgError ? (
+              <img
+                src={siteSettings.ownerImage}
+                alt={siteSettings.ownerName}
+                referrerPolicy="no-referrer"
+                onError={() => setOwnerImgError(true)}
+                className="w-16 h-16 rounded-full border-2 border-blue-500/40 object-cover bg-slate-800 shadow-lg"
+              />
+            ) : (
+              <div className="w-16 h-16 rounded-full border-2 border-blue-500/40 bg-slate-800 shadow-lg flex items-center justify-center font-extrabold text-lg text-blue-300">
+                UP
+              </div>
+            )}
             <div>
               <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-blue-400">
                 {siteSettings.ownerTitle}
@@ -333,17 +163,19 @@ export default function Footer() {
 
           {/* Developer */}
           <div className="flex flex-col items-center space-y-2.5 bg-slate-900/60 border border-slate-800/90 rounded-2xl p-6">
-            <img
-              src={siteSettings.developerImage}
-              alt={siteSettings.developerName}
-              referrerPolicy="no-referrer"
-              onError={(e) => {
-                e.currentTarget.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(
-                  siteSettings.developerName
-                )}`;
-              }}
-              className="w-16 h-16 rounded-full border-2 border-indigo-500/40 object-cover bg-slate-800 shadow-lg"
-            />
+            {siteSettings.developerImage && !devImgError ? (
+              <img
+                src={siteSettings.developerImage}
+                alt={siteSettings.developerName}
+                referrerPolicy="no-referrer"
+                onError={() => setDevImgError(true)}
+                className="w-16 h-16 rounded-full border-2 border-indigo-500/40 object-cover bg-slate-800 shadow-lg"
+              />
+            ) : (
+              <div className="w-16 h-16 rounded-full border-2 border-indigo-500/40 bg-slate-800 shadow-lg flex items-center justify-center font-extrabold text-lg text-indigo-300">
+                UP
+              </div>
+            )}
             <div>
               <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-indigo-400">
                 {siteSettings.developerTitle}

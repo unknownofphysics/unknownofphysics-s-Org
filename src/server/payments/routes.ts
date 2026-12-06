@@ -125,6 +125,7 @@ export function createPaymentsRouter() {
     const filteredPublic = state.couponsEnabled
       ? state.coupons.filter((c) => {
           if (!c.isActive) return false;
+          if (c.appliesTo === 'BOOKS') return false;
           if (!Array.isArray(c.courseIds) || c.courseIds.length === 0) return true;
           return requestedCourseId ? c.courseIds.includes(requestedCourseId) : false;
         })
@@ -147,11 +148,21 @@ export function createPaymentsRouter() {
     });
   });
 
-  // 1d. Admin: Create or update custom coupon with % discount & course scope
+  // 1d. Admin: Create or update custom coupon with % discount & course/book scope
   router.post('/coupons', requireFullAdminAuth, (req: Request, res: Response) => {
     try {
-      const { id, code, discountType, discountValue, maxDiscountBdt, courseIds, label, isActive } =
-        req.body || {};
+      const {
+        id,
+        code,
+        discountType,
+        discountValue,
+        maxDiscountBdt,
+        appliesTo,
+        courseIds,
+        bookIds,
+        label,
+        isActive,
+      } = req.body || {};
       const coupon = upsertCouponRule({
         id: typeof id === 'string' ? id : undefined,
         code: String(code || ''),
@@ -161,7 +172,10 @@ export function createPaymentsRouter() {
           maxDiscountBdt !== null && maxDiscountBdt !== undefined && maxDiscountBdt !== ''
             ? Number(maxDiscountBdt)
             : null,
+        appliesTo:
+          appliesTo === 'COURSES' || appliesTo === 'BOOKS' ? appliesTo : 'ALL',
         courseIds: Array.isArray(courseIds) ? courseIds : undefined,
+        bookIds: Array.isArray(bookIds) ? bookIds : undefined,
         label: typeof label === 'string' ? label : undefined,
         isActive: typeof isActive === 'boolean' ? isActive : true,
       });
@@ -171,13 +185,20 @@ export function createPaymentsRouter() {
     }
   });
 
-  // 1e. Admin: Toggle individual coupon ON/OFF or adjust % or course scope
+  // 1e. Admin: Toggle individual coupon ON/OFF or adjust % or scope
   router.patch('/coupons/:id/toggle', requireFullAdminAuth, (req: Request, res: Response) => {
     const updated = toggleCouponRule(req.params.id, {
       isActive: typeof req.body?.isActive === 'boolean' ? req.body.isActive : undefined,
       discountValue:
         typeof req.body?.discountValue === 'number' ? req.body.discountValue : undefined,
+      appliesTo:
+        req.body?.appliesTo === 'ALL' ||
+        req.body?.appliesTo === 'COURSES' ||
+        req.body?.appliesTo === 'BOOKS'
+          ? req.body.appliesTo
+          : undefined,
       courseIds: Array.isArray(req.body?.courseIds) ? req.body.courseIds : undefined,
+      bookIds: Array.isArray(req.body?.bookIds) ? req.body.bookIds : undefined,
     });
     if (!updated) {
       return res.status(404).json({ error: 'কুপন খুঁজে পাওয়া যায়নি।' });

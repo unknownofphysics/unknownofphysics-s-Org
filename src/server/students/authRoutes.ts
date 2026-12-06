@@ -16,8 +16,20 @@ import {
   verifyStudentOtpChallenge,
   verifyStudentSessionToken,
 } from './authStore.ts';
+import { syncStudentToSupabaseAuth } from '../storage/dataDir.ts';
 
 const STUDENT_COOKIE_NAME = 'uop_student_token';
+
+async function syncStudentToSupabaseWithTimeout(student: any, plainPassword?: string): Promise<void> {
+  try {
+    await Promise.race([
+      syncStudentToSupabaseAuth(student, plainPassword),
+      new Promise<void>((resolve) => setTimeout(resolve, 3500)),
+    ]);
+  } catch {
+    // Non-blocking: local & cloud state queue remain authoritative
+  }
+}
 
 function parseCookies(cookieHeader: string | undefined): Record<string, string> {
   const out: Record<string, string> = {};
@@ -145,6 +157,8 @@ export function createStudentAuthRouter() {
       setStudentSessionCookie(req, res, token);
       res.setHeader('Cache-Control', 'no-store, private');
 
+      await syncStudentToSupabaseWithTimeout(outcome.student);
+
       return res.json({
         verified: true,
         authenticated: true,
@@ -180,6 +194,8 @@ export function createStudentAuthRouter() {
       const { token } = signStudentSessionToken(outcome.student);
       setStudentSessionCookie(req, res, token);
       res.setHeader('Cache-Control', 'no-store, private');
+
+      await syncStudentToSupabaseWithTimeout(outcome.student, newPassword);
 
       return res.json({
         reset: true,
@@ -218,6 +234,8 @@ export function createStudentAuthRouter() {
       setStudentSessionCookie(req, res, token);
       res.setHeader('Cache-Control', 'no-store, private');
 
+      await syncStudentToSupabaseWithTimeout(outcome.student, password);
+
       return res.json({
         authenticated: true,
         token,
@@ -230,7 +248,7 @@ export function createStudentAuthRouter() {
   });
 
   // 4. Subsequent logins using User ID OR Email OR Phone + Password (OTP-verified accounts only)
-  router.post('/login-password', (req: Request, res: Response) => {
+  router.post('/login-password', async (req: Request, res: Response) => {
     const identifier = String(req.body?.identifier || '').trim();
     const password = String(req.body?.password || '');
 
@@ -245,6 +263,8 @@ export function createStudentAuthRouter() {
     const { token } = signStudentSessionToken(outcome.student);
     setStudentSessionCookie(req, res, token);
     res.setHeader('Cache-Control', 'no-store, private');
+
+    await syncStudentToSupabaseWithTimeout(outcome.student, password);
 
     return res.json({
       authenticated: true,
@@ -325,6 +345,8 @@ export function createStudentAuthRouter() {
         return res.status(outcome.status).json({ error: outcome.error });
       }
 
+      await syncStudentToSupabaseWithTimeout(outcome.student);
+
       return res.json({
         saved: true,
         user: toPublicStudentUser(outcome.student),
@@ -387,6 +409,8 @@ export function createStudentAuthRouter() {
         if ('error' in outcome) {
           return res.status(outcome.status).json({ error: outcome.error });
         }
+
+        await syncStudentToSupabaseWithTimeout(outcome.student);
 
         res.setHeader('Cache-Control', 'no-store, private');
         return res.json({

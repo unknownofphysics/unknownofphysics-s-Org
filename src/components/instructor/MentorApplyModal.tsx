@@ -227,7 +227,7 @@ export default function MentorApplyModal({ onClose }: MentorApplyModalProps) {
 
   const handleCopySupportEmail = async () => {
     try {
-      await navigator.clipboard.writeText('msmehedihasansweet@gmail.com');
+      await navigator.clipboard.writeText('contact@unknownofphysics.com');
       setCopiedEmail(true);
       setTimeout(() => setCopiedEmail(false), 2000);
     } catch {
@@ -686,7 +686,7 @@ export default function MentorApplyModal({ onClose }: MentorApplyModalProps) {
 
               <div className="pt-3 flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-slate-100 dark:border-slate-800">
                 <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                  <span>সরাসরি যোগাযোগ: msmehedihasansweet@gmail.com</span>
+                  <span>সরাসরি যোগাযোগ: contact@unknownofphysics.com</span>
                   <button
                     type="button"
                     onClick={handleCopySupportEmail}

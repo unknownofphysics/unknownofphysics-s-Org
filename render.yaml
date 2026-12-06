@@ -20,7 +20,7 @@ services:
       - key: APP_URL
         sync: false
       - key: ADMIN_EMAIL
-        value: msmehedihasan67.edu@gmail.com
+        sync: false
       - key: ADMIN_PHONE
         sync: false
       - key: ADMIN_USERNAME

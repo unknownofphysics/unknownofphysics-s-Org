@@ -41,7 +41,11 @@ import {
   saveOtpSenderConfig,
   validatePublicWebhookUrl,
 } from '../otp/senderConfig.ts';
-import { flushCloudSyncNow, getCloudSyncStatus } from '../storage/dataDir.ts';
+import {
+  flushCloudSyncNow,
+  getCloudSyncStatus,
+  syncAdminAuthConfigToSupabase,
+} from '../storage/dataDir.ts';
 import { toPublicStudentUser, verifyStudentQrTokenAndLookup } from '../students/authStore.ts';
 import { getCourseFromCatalog, getUserEnrollments } from '../payments/store.ts';
 
@@ -245,6 +249,7 @@ export function createAdminAuthRouter() {
         updatedAt: new Date().toISOString(),
       };
       saveAdminAuthConfig(nextCfg);
+      void syncAdminAuthConfigToSupabase(nextCfg);
 
       if (!smtpReady && !(smsReady && nextCfg.adminPhone)) {
         const { token, session } = signAdminSessionToken(username, adminEmail);
@@ -339,6 +344,7 @@ export function createAdminAuthRouter() {
 
       clearFailedLoginAttempts(clientIp);
       const cfg = loadAdminAuthConfig();
+      void syncAdminAuthConfigToSupabase(cfg);
       const requestedChannel =
         req.body?.otpChannel === 'phone'
           ? 'phone'
@@ -460,6 +466,7 @@ export function createAdminAuthRouter() {
 
     const { token, session } = signAdminSessionToken(result.username, result.email);
     setAdminSessionCookie(req, res, token);
+    void syncAdminAuthConfigToSupabase();
     res.setHeader('Cache-Control', 'no-store, private');
     return res.json({
       authenticated: true,
@@ -559,6 +566,7 @@ export function createAdminAuthRouter() {
       return res.status(400).json({ error: 'সঠিক ইমেইল ঠিকানা দিন।' });
     }
     const updated = approveAdminEmail(email, role);
+    void syncAdminAuthConfigToSupabase(updated);
     return res.json({
       approved: true,
       primaryEmail: getPrimarySuperAdminEmail(updated),
@@ -579,6 +587,7 @@ export function createAdminAuthRouter() {
     if (!outcome.ok || !outcome.config) {
       return res.status(400).json({ error: outcome.error || 'রোল পরিবর্তন করা যায়নি।' });
     }
+    void syncAdminAuthConfigToSupabase(outcome.config);
     return res.json({
       updated: true,
       primaryEmail: getPrimarySuperAdminEmail(outcome.config),
@@ -712,6 +721,7 @@ export function createAdminAuthRouter() {
       updatedAt: new Date().toISOString(),
     };
     saveAdminAuthConfig(updated);
+    void syncAdminAuthConfigToSupabase(updated);
 
     const { token: refreshedToken } = signAdminSessionToken(
       updated.username,
@@ -777,7 +787,8 @@ export function createAdminAuthRouter() {
       const smsProvider: SmsProviderType =
         smsProviderRaw === 'BULKSMSBD' ||
         smsProviderRaw === 'GREENWEB' ||
-        smsProviderRaw === 'TWILIO'
+        smsProviderRaw === 'TWILIO' ||
+        smsProviderRaw === 'TEXTBEE'
           ? smsProviderRaw
           : 'WEBHOOK';
 
@@ -855,6 +866,7 @@ export function createAdminAuthRouter() {
           deliveredVia: outcome.deliveredVia,
           fromTarget: outcome.fromTarget,
           previewCode: outcome.previewCode,
+          errorDetail: outcome.errorDetail,
         });
       }
 
@@ -874,6 +886,7 @@ export function createAdminAuthRouter() {
         deliveredVia: outcome.deliveredVia,
         fromTarget: outcome.fromTarget,
         previewCode: outcome.previewCode,
+        errorDetail: outcome.errorDetail,
       });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Test OTP পাঠানো যায়নি।' });

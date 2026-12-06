@@ -32,6 +32,8 @@ export {
   notifyDataFileChanged,
   notifyDataFileDeleted,
   markStudentDeletedInCloud,
+  syncStudentToSupabaseAuth,
+  syncAdminAuthConfigToSupabase,
   getCloudSyncStatus,
   isCloudStorageConfigured,
   isServerlessRuntime,

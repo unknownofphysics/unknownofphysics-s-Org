@@ -290,9 +290,7 @@ function normalizeConfigArrays(cfg: AdminAuthConfig): AdminAuthConfig {
 export function loadAdminAuthConfig(): AdminAuthConfig {
   if (cachedConfig) return cachedConfig;
 
-  const defaultEmail = normalizeEmail(
-    process.env.ADMIN_EMAIL?.trim() || 'msmehedihasan67.edu@gmail.com'
-  );
+  const defaultEmail = normalizeEmail(process.env.ADMIN_EMAIL?.trim() || '');
   const defaultPhone = normalizeAdminPhone(process.env.ADMIN_PHONE?.trim() || '');
   const defaultUsername = process.env.ADMIN_USERNAME?.trim() || 'admin';
 
@@ -309,7 +307,11 @@ export function loadAdminAuthConfig(): AdminAuthConfig {
             : null,
         adminEmail: normalizeEmail(parsed.adminEmail) || defaultEmail,
         adminPhone: normalizeAdminPhone(parsed.adminPhone) || defaultPhone,
-        approvedEmails: Array.isArray(parsed.approvedEmails) ? parsed.approvedEmails : [defaultEmail],
+        approvedEmails: Array.isArray(parsed.approvedEmails)
+          ? parsed.approvedEmails
+          : defaultEmail
+          ? [defaultEmail]
+          : [],
         adminRoles:
           parsed.adminRoles && typeof parsed.adminRoles === 'object' ? parsed.adminRoles : {},
         blockedEmails: Array.isArray(parsed.blockedEmails) ? parsed.blockedEmails : [],
@@ -337,8 +339,8 @@ export function loadAdminAuthConfig(): AdminAuthConfig {
     passwordHash: null,
     adminEmail: defaultEmail,
     adminPhone: defaultPhone,
-    approvedEmails: [defaultEmail],
-    adminRoles: { [defaultEmail]: 'FULL_ADMIN' },
+    approvedEmails: defaultEmail ? [defaultEmail] : [],
+    adminRoles: defaultEmail ? { [defaultEmail]: 'FULL_ADMIN' } : {},
     blockedEmails: [],
     accessRequests: [],
     emailVerificationEnabled: isSmtpConfigured(),

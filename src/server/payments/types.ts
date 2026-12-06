@@ -30,7 +30,9 @@ export interface CouponRule {
   discountType: 'PERCENT' | 'FIXED';
   discountValue: number;
   maxDiscountBdt?: number | null;
+  appliesTo?: 'ALL' | 'COURSES' | 'BOOKS';
   courseIds?: string[];
+  bookIds?: string[];
   label: string;
   isActive: boolean;
   createdAt: string;

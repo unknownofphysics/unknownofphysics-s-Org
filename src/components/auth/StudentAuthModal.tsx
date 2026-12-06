@@ -577,7 +577,7 @@ export default function StudentAuthModal({ isOpen, onClose }: StudentAuthModalPr
                         type="text"
                         value={fullName}
                         onChange={(e) => setFullName(e.target.value)}
-                        placeholder="e.g. Mehedi Hasan"
+                        placeholder="e.g. Arifur Rahman"
                         className="w-full px-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl outline-none font-semibold text-sm text-slate-900 dark:text-slate-100 focus:border-blue-600"
                       />
                     </div>

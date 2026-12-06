@@ -2,6 +2,7 @@ import "dotenv/config";
 import express from "express";
 import path from "path";
 import { createApiApp } from "./src/server/app.ts";
+import { syncPublishedExamResultSmsSweep } from "./src/server/exams/routes.ts";
 import { flushExamsToDiskSync } from "./src/server/exams/store.ts";
 import { flushPaymentsToDiskSync } from "./src/server/payments/store.ts";
 import {
@@ -37,6 +38,11 @@ async function startServer() {
   }
 
   let retries = 0;
+  const resultSmsInterval = setInterval(() => {
+    void syncPublishedExamResultSmsSweep().catch(() => undefined);
+  }, 30000);
+  resultSmsInterval.unref?.();
+
   const listenWithRetry = () => {
     const server = app.listen(PORT, "0.0.0.0", () => {
       console.log(`Server running on http://localhost:${PORT}`);
@@ -58,6 +64,7 @@ async function startServer() {
     });
 
     const shutdown = async () => {
+      clearInterval(resultSmsInterval);
       flushExamsToDiskSync();
       flushPaymentsToDiskSync();
       try {

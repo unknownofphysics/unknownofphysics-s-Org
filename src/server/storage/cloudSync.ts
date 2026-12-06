@@ -8,6 +8,9 @@ import { getDataDir, resetAllDataCaches } from './dataDir.ts';
 const MEDIA_BUCKET = 'uop-media';
 const STATE_TABLE = 'uop_app_state';
 const STUDENTS_TABLE = 'students';
+const ADMINS_TABLE = 'admins';
+const BOOKS_TABLE = 'books';
+const BOOK_ORDERS_TABLE = 'book_orders';
 
 const VERCEL_STATE_PREFIX = 'uop-state/';
 const VERCEL_MEDIA_PREFIX = 'uop-media/';
@@ -35,15 +38,17 @@ const TRACKED_STATE_FILES = new Set<string>([
   'mentor-applications-db.json',
   'notifications-db.json',
   'routines-db.json',
+  'books-db.json',
 ]);
 
 const FAST_FLUSH_FILES = new Set<string>([
   'students-db.json',
   'admin-auth.json',
   'otp-sender-config.json',
+  'books-db.json',
 ]);
 
-const TRACKED_MEDIA_FOLDERS = ['gallery', 'materials', 'routines', 'videos'] as const;
+const TRACKED_MEDIA_FOLDERS = ['gallery', 'materials', 'routines', 'videos', 'books'] as const;
 
 let cachedSupabaseClient: SupabaseClient | null = null;
 let cachedSupabaseSig = '';
@@ -56,6 +61,8 @@ let lastSyncError: string | null = null;
 let preferredBlobAccess: 'private' | 'public' = 'private';
 
 const syncedHashes = new Map<string, string>();
+const syncedAuthHashes = new Map<string, string>();
+const studentAuthUidById = new Map<string, string>();
 const pendingUpserts = new Set<string>();
 const pendingDeletes = new Set<string>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -145,19 +152,35 @@ export function getCloudSyncStatus(): {
   provider: string;
   providerLabel: string;
   supabaseConfigured: boolean;
+  supabaseProjectRef: string | null;
   blobConfigured: boolean;
   kvConfigured: boolean;
   runtime: 'vercel' | 'node';
 } {
   const cfg = getCloudStorageConfig();
+  let supabaseProjectRef: string | null = null;
+  if (cfg.supabaseUrl) {
+    try {
+      const host = new URL(cfg.supabaseUrl).hostname;
+      supabaseProjectRef = host.split('.')[0] || null;
+    } catch {
+      supabaseProjectRef = null;
+    }
+  }
+  const missingServiceKeyNotice =
+    !cfg.supabaseConfigured && Boolean(cfg.supabaseUrl)
+      ? 'Supabase Project URL যুক্ত আছে, কিন্তু ব্যাকএন্ড সিঙ্ক চালু করতে Supabase Dashboard -> Project Settings -> API থেকে service_role secret key নিয়ে SUPABASE_SERVICE_ROLE_KEY-তে দিন।'
+      : null;
+
   return {
     configured: cfg.configured,
     hydrated,
     pendingCount: pendingUpserts.size + pendingDeletes.size,
-    lastSyncError,
+    lastSyncError: lastSyncError || missingServiceKeyNotice,
     provider: cfg.provider,
     providerLabel: cfg.providerLabel,
     supabaseConfigured: cfg.supabaseConfigured,
+    supabaseProjectRef,
     blobConfigured: cfg.blobConfigured,
     kvConfigured: cfg.kvConfigured,
     runtime: isServerlessRuntime() ? 'vercel' : 'node',
@@ -284,6 +307,486 @@ function mapSupabaseRowToStudent(row: any): Record<string, any> | null {
     createdAt: row.created_at || new Date().toISOString(),
     updatedAt: row.updated_at || new Date().toISOString(),
   };
+}
+
+function toE164Phone(phone: string | undefined | null): string | null {
+  const digits = String(phone || '').replace(/[^\d+]/g, '');
+  if (!digits) return null;
+  if (/^01\d{9}$/.test(digits)) return `+88${digits}`;
+  if (/^8801\d{9}$/.test(digits)) return `+${digits}`;
+  if (/^\+8801\d{9}$/.test(digits)) return digits;
+  if (/^\+\d{10,15}$/.test(digits)) return digits;
+  if (/^\d{10,15}$/.test(digits)) return `+${digits}`;
+  return null;
+}
+
+function normalizeAuthPhoneDigits(phone: string | undefined | null): string {
+  const digits = String(phone || '').replace(/[^\d]/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('8801') && digits.length >= 13) {
+    return digits.slice(2); // 01XXXXXXXXX
+  }
+  return digits;
+}
+
+function resolveStudentAuthEmail(st: any): string {
+  const rawEmail = String(st?.email || '').trim().toLowerCase();
+  if (rawEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+    return rawEmail;
+  }
+  const cleanPhone = String(st?.phone || '').replace(/[^\d]/g, '');
+  if (cleanPhone) {
+    return `${cleanPhone}@uop-mobile.com`;
+  }
+  return `${String(st?.id || 'student').replace(/[^a-zA-Z0-9_.-]/g, '')}@uop-mobile.com`;
+}
+
+function buildStudentAuthMetadata(st: any): Record<string, any> {
+  const rawEmail = String(st?.email || '').trim().toLowerCase();
+  return {
+    student_internal_id: String(st?.id || ''),
+    studentId: String(st?.studentId || ''),
+    userId: st?.userId ? String(st.userId) : undefined,
+    full_name: String(st?.full_name || st?.userId || 'Student'),
+    mobile: String(st?.phone || ''),
+    real_email: rawEmail && !rawEmail.endsWith('@uop-mobile.com') ? rawEmail : '',
+    fatherName: String(st?.fatherName || ''),
+    motherName: String(st?.motherName || ''),
+    gender: String(st?.gender || ''),
+    bloodGroup: String(st?.bloodGroup || ''),
+    parentPhone: String(st?.parentPhone || ''),
+    address: String(st?.address || ''),
+    institute: String(st?.institute || ''),
+    studentClass: String(st?.studentClass || ''),
+    sscYear: String(st?.sscYear || ''),
+    hscYear: String(st?.hscYear || ''),
+    verifiedChannel: st?.verifiedChannel === 'email' ? 'email' : 'phone',
+    avatar_url: String(st?.avatar_url || ''),
+  };
+}
+
+interface AuthUserLookupMaps {
+  byUid: Map<string, any>;
+  byEmail: Map<string, any>;
+  byPhone: Map<string, any>;
+  byStudentInternalId: Map<string, any>;
+}
+
+async function fetchAllSupabaseAuthUsers(client: SupabaseClient): Promise<AuthUserLookupMaps> {
+  const maps: AuthUserLookupMaps = {
+    byUid: new Map(),
+    byEmail: new Map(),
+    byPhone: new Map(),
+    byStudentInternalId: new Map(),
+  };
+
+  for (let page = 1; page <= 10; page++) {
+    const { data, error } = await client.auth.admin.listUsers({
+      page,
+      perPage: 1000,
+    });
+    if (error) {
+      throw error;
+    }
+    const users = data?.users || [];
+    for (const u of users) {
+      if (!u?.id) continue;
+      maps.byUid.set(u.id, u);
+      if (u.email) {
+        maps.byEmail.set(u.email.trim().toLowerCase(), u);
+      }
+      if (u.phone) {
+        const norm = normalizeAuthPhoneDigits(u.phone);
+        if (norm) maps.byPhone.set(norm, u);
+      }
+      const internalId = u.user_metadata?.student_internal_id;
+      if (typeof internalId === 'string' && internalId.trim()) {
+        maps.byStudentInternalId.set(internalId.trim(), u);
+      }
+    }
+    if (users.length < 1000) break;
+  }
+
+  return maps;
+}
+
+function findMatchingAuthUser(st: any, maps: AuthUserLookupMaps, authEmail: string, e164Phone: string | null): any | null {
+  const cachedUid = studentAuthUidById.get(String(st.id)) || (st.supabaseAuthId ? String(st.supabaseAuthId) : '');
+  if (cachedUid && maps.byUid.has(cachedUid)) {
+    return maps.byUid.get(cachedUid);
+  }
+  if (maps.byStudentInternalId.has(String(st.id))) {
+    return maps.byStudentInternalId.get(String(st.id));
+  }
+  if (authEmail && maps.byEmail.has(authEmail)) {
+    return maps.byEmail.get(authEmail);
+  }
+  if (e164Phone) {
+    const norm = normalizeAuthPhoneDigits(e164Phone);
+    if (norm && maps.byPhone.has(norm)) {
+      return maps.byPhone.get(norm);
+    }
+  }
+  return null;
+}
+
+async function upsertSingleStudentToSupabaseAuth(
+  client: SupabaseClient,
+  st: any,
+  maps: AuthUserLookupMaps,
+  plainPassword?: string
+): Promise<string | null> {
+  if (!st || typeof st !== 'object' || !st.id || st.otpVerified === false) {
+    return null;
+  }
+
+  const studentIdKey = String(st.id);
+  const authEmail = resolveStudentAuthEmail(st);
+  const e164Phone = toE164Phone(st.phone);
+  const userMetadata = buildStudentAuthMetadata(st);
+  const authHash = sha1(JSON.stringify({ authEmail, e164Phone, userMetadata }));
+
+  const existingAuthUser = findMatchingAuthUser(st, maps, authEmail, e164Phone);
+  if (existingAuthUser && !plainPassword && syncedAuthHashes.get(studentIdKey) === authHash) {
+    studentAuthUidById.set(studentIdKey, existingAuthUser.id);
+    return existingAuthUser.id;
+  }
+
+  if (existingAuthUser) {
+    const updateAttrs: Record<string, any> = {
+      email_confirm: true,
+      user_metadata: userMetadata,
+    };
+    if ((existingAuthUser.email || '').trim().toLowerCase() !== authEmail) {
+      updateAttrs.email = authEmail;
+    }
+    if (e164Phone && normalizeAuthPhoneDigits(existingAuthUser.phone) !== normalizeAuthPhoneDigits(e164Phone)) {
+      updateAttrs.phone = e164Phone;
+      updateAttrs.phone_confirm = true;
+    }
+    if (plainPassword && plainPassword.length >= 6) {
+      updateAttrs.password = plainPassword;
+    }
+
+    let { data, error } = await client.auth.admin.updateUserById(existingAuthUser.id, updateAttrs);
+    if (error && updateAttrs.phone) {
+      const retryAttrs = { ...updateAttrs };
+      delete retryAttrs.phone;
+      delete retryAttrs.phone_confirm;
+      const retried = await client.auth.admin.updateUserById(existingAuthUser.id, retryAttrs);
+      data = retried.data;
+      error = retried.error;
+    }
+    if (error) {
+      console.warn(`[SupabaseAuth] updateUserById warning (${studentIdKey}):`, error.message);
+      return existingAuthUser.id;
+    }
+    const uid = data?.user?.id || existingAuthUser.id;
+    studentAuthUidById.set(studentIdKey, uid);
+    syncedAuthHashes.set(studentIdKey, authHash);
+    return uid;
+  }
+
+  const createAttrs: Record<string, any> = {
+    email: authEmail,
+    email_confirm: true,
+    user_metadata: userMetadata,
+  };
+  if (e164Phone) {
+    createAttrs.phone = e164Phone;
+    createAttrs.phone_confirm = true;
+  }
+  if (plainPassword && plainPassword.length >= 6) {
+    createAttrs.password = plainPassword;
+  }
+
+  let { data, error } = await client.auth.admin.createUser(createAttrs);
+  if (error && createAttrs.phone && !/already|exists|registered/i.test(error.message || '')) {
+    const retryAttrs = { ...createAttrs };
+    delete retryAttrs.phone;
+    delete retryAttrs.phone_confirm;
+    const retried = await client.auth.admin.createUser(retryAttrs);
+    data = retried.data;
+    error = retried.error;
+  }
+
+  if (error && /already|exists|registered/i.test(error.message || '')) {
+    const refreshed = await fetchAllSupabaseAuthUsers(client);
+    const conflictUser = findMatchingAuthUser(st, refreshed, authEmail, e164Phone);
+    if (conflictUser) {
+      return upsertSingleStudentToSupabaseAuth(client, st, refreshed, plainPassword);
+    }
+  }
+
+  if (error) {
+    console.warn(`[SupabaseAuth] createUser warning (${studentIdKey}):`, error.message);
+    return null;
+  }
+
+  const createdUser = data?.user;
+  if (createdUser?.id) {
+    studentAuthUidById.set(studentIdKey, createdUser.id);
+    syncedAuthHashes.set(studentIdKey, authHash);
+    maps.byUid.set(createdUser.id, createdUser);
+    maps.byEmail.set(authEmail, createdUser);
+    maps.byStudentInternalId.set(studentIdKey, createdUser);
+    if (e164Phone) {
+      maps.byPhone.set(normalizeAuthPhoneDigits(e164Phone), createdUser);
+    }
+    return createdUser.id;
+  }
+  return null;
+}
+
+async function syncAllStudentsToSupabaseAuth(client: SupabaseClient, students: any[]): Promise<void> {
+  if (!Array.isArray(students) || students.length === 0) return;
+  try {
+    const maps = await fetchAllSupabaseAuthUsers(client);
+    for (const st of students) {
+      await upsertSingleStudentToSupabaseAuth(client, st, maps);
+    }
+  } catch (err: any) {
+    lastSyncError = err?.message || 'Failed syncing students to Supabase Auth';
+    console.warn('[SupabaseAuth] batch user sync warning:', lastSyncError);
+  }
+}
+
+export async function syncStudentToSupabaseAuth(
+  student: any,
+  plainPassword?: string
+): Promise<string | null> {
+  const client = getSupabaseAdminClient();
+  if (!client || !student || typeof student !== 'object' || !student.id) {
+    return null;
+  }
+  try {
+    const row = mapStudentToSupabaseRow(student);
+    if (row) {
+      await client.from(STUDENTS_TABLE).upsert([row], { onConflict: 'id' });
+    }
+  } catch (err: any) {
+    console.warn('[SupabaseSync] immediate student table upsert warning:', err?.message || err);
+  }
+  try {
+    const maps = await fetchAllSupabaseAuthUsers(client);
+    return await upsertSingleStudentToSupabaseAuth(client, student, maps, plainPassword);
+  } catch (err: any) {
+    lastSyncError = err?.message || 'Failed syncing student to Supabase Auth';
+    console.warn('[SupabaseAuth] immediate auth sync warning:', lastSyncError);
+    return null;
+  }
+}
+
+async function syncAdminsToSupabaseAuth(client: SupabaseClient, adminCfg: any): Promise<void> {
+  if (!adminCfg || typeof adminCfg !== 'object') return;
+  const approvedList = Array.isArray(adminCfg.approvedEmails)
+    ? adminCfg.approvedEmails
+        .map((e: any) => String(e || '').trim().toLowerCase())
+        .filter((e: string) => Boolean(e) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))
+    : [];
+  const primaryEmail = String(adminCfg.adminEmail || '').trim().toLowerCase();
+  if (primaryEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(primaryEmail) && !approvedList.includes(primaryEmail)) {
+    approvedList.unshift(primaryEmail);
+  }
+  if (approvedList.length === 0) return;
+
+  const adminRoles =
+    adminCfg.adminRoles && typeof adminCfg.adminRoles === 'object' ? adminCfg.adminRoles : {};
+  const adminPhone = String(adminCfg.adminPhone || '').trim();
+  const username = String(adminCfg.username || 'admin').trim();
+
+  try {
+    const maps = await fetchAllSupabaseAuthUsers(client);
+    const adminTableRows: Record<string, any>[] = [];
+
+    for (const email of approvedList) {
+      const role = email === primaryEmail ? 'FULL_ADMIN' : adminRoles[email] === 'QR_SCANNER' ? 'QR_SCANNER' : 'FULL_ADMIN';
+      const isPrimary = email === primaryEmail;
+      const e164Phone = isPrimary ? toE164Phone(adminPhone) : null;
+      const appMetadata = {
+        role: 'admin',
+        is_admin: true,
+        admin_role: role,
+      };
+      const userMetadata = {
+        is_admin: true,
+        admin_role: role,
+        username: isPrimary ? username : email.split('@')[0],
+        full_name: role === 'QR_SCANNER' ? 'QR Scanner Staff' : 'Admin Panel',
+        phone: isPrimary ? adminPhone : '',
+      };
+
+      let existingAuth = maps.byEmail.get(email) || null;
+      if (!existingAuth && e164Phone) {
+        existingAuth = maps.byPhone.get(normalizeAuthPhoneDigits(e164Phone)) || null;
+      }
+
+      let supabaseUid: string | null = existingAuth?.id || null;
+      if (existingAuth) {
+        const updateAttrs: Record<string, any> = {
+          email_confirm: true,
+          app_metadata: { ...(existingAuth.app_metadata || {}), ...appMetadata },
+          user_metadata: { ...(existingAuth.user_metadata || {}), ...userMetadata },
+        };
+        if ((existingAuth.email || '').trim().toLowerCase() !== email) {
+          updateAttrs.email = email;
+        }
+        if (e164Phone && normalizeAuthPhoneDigits(existingAuth.phone) !== normalizeAuthPhoneDigits(e164Phone)) {
+          updateAttrs.phone = e164Phone;
+          updateAttrs.phone_confirm = true;
+        }
+        let { data, error } = await client.auth.admin.updateUserById(existingAuth.id, updateAttrs);
+        if (error && updateAttrs.phone) {
+          const retryAttrs = { ...updateAttrs };
+          delete retryAttrs.phone;
+          delete retryAttrs.phone_confirm;
+          const retried = await client.auth.admin.updateUserById(existingAuth.id, retryAttrs);
+          data = retried.data;
+          error = retried.error;
+        }
+        if (data?.user?.id) {
+          supabaseUid = data.user.id;
+        } else if (error) {
+          console.warn(`[SupabaseAuth] admin updateUserById warning (${email}):`, error.message);
+        }
+      } else {
+        const createAttrs: Record<string, any> = {
+          email,
+          email_confirm: true,
+          app_metadata: appMetadata,
+          user_metadata: userMetadata,
+        };
+        if (e164Phone) {
+          createAttrs.phone = e164Phone;
+          createAttrs.phone_confirm = true;
+        }
+        let { data, error } = await client.auth.admin.createUser(createAttrs);
+        if (error && createAttrs.phone && !/already|exists|registered/i.test(error.message || '')) {
+          const retryAttrs = { ...createAttrs };
+          delete retryAttrs.phone;
+          delete retryAttrs.phone_confirm;
+          const retried = await client.auth.admin.createUser(retryAttrs);
+          data = retried.data;
+          error = retried.error;
+        }
+        if (data?.user?.id) {
+          supabaseUid = data.user.id;
+          maps.byEmail.set(email, data.user);
+        } else if (error) {
+          console.warn(`[SupabaseAuth] admin createUser warning (${email}):`, error.message);
+        }
+      }
+
+      adminTableRows.push({
+        email,
+        username: userMetadata.username,
+        role,
+        phone: isPrimary ? adminPhone : '',
+        supabase_uid: supabaseUid,
+        is_active: true,
+        updated_at: new Date().toISOString(),
+      });
+    }
+
+    if (adminTableRows.length > 0) {
+      const { error: admErr } = await client
+        .from(ADMINS_TABLE)
+        .upsert(adminTableRows, { onConflict: 'email' });
+      if (admErr) {
+        console.warn('[SupabaseSync] public.admins upsert warning:', admErr.message);
+      }
+    }
+  } catch (err: any) {
+    lastSyncError = err?.message || 'Failed syncing admins to Supabase Auth';
+    console.warn('[SupabaseAuth] admin auth sync warning:', lastSyncError);
+  }
+}
+
+export async function syncAdminAuthConfigToSupabase(adminCfg?: any): Promise<void> {
+  const client = getSupabaseAdminClient();
+  if (!client) return;
+  let cfg = adminCfg;
+  if (!cfg) {
+    const adminPath = resolveInsideDataDir('admin-auth.json');
+    if (adminPath && fs.existsSync(adminPath)) {
+      try {
+        cfg = JSON.parse(fs.readFileSync(adminPath, 'utf8'));
+      } catch {
+        cfg = null;
+      }
+    }
+  }
+  if (cfg) {
+    await syncAdminsToSupabaseAuth(client, cfg);
+  }
+}
+
+function mapBookToSupabaseRow(book: any): Record<string, any> | null {
+  if (!book || typeof book !== 'object' || !book.id) return null;
+  return {
+    id: String(book.id),
+    title: String(book.title || ''),
+    subtitle: String(book.subtitle || ''),
+    author: String(book.author || ''),
+    class_category: String(book.classCategory || 'SSC'),
+    format_mode: String(book.formatMode || 'HARD_COPY'),
+    original_price_bdt: Number(book.originalPriceBdt) || 0,
+    price_bdt: Number(book.priceBdt) || 0,
+    delivery_charge_bdt: Number(book.deliveryChargeBdt) || 0,
+    cover_url: String(book.coverUrl || ''),
+    preview_images: Array.isArray(book.previewImages) ? book.previewImages : [],
+    ebook_pdf_file: String(book.ebookPdfFile || ''),
+    stock: Number(book.stock) || 0,
+    active: book.active !== false,
+    updated_at: book.updatedAt || new Date().toISOString(),
+  };
+}
+
+function mapBookOrderToSupabaseRow(order: any): Record<string, any> | null {
+  if (!order || typeof order !== 'object' || !order.id || !order.bookId) return null;
+  return {
+    id: String(order.id),
+    book_id: String(order.bookId),
+    user_id: String(order.userId || ''),
+    student_id: String(order.studentId || ''),
+    student_name: String(order.studentName || ''),
+    student_phone: String(order.studentPhone || ''),
+    student_class: String(order.studentClass || ''),
+    format: String(order.format || 'HARD_COPY'),
+    quantity: Number(order.quantity) || 1,
+    amount_bdt: Number(order.amountBdt) || 0,
+    payment_method: String(order.paymentMethod || ''),
+    payment_status: String(order.paymentStatus || 'PENDING'),
+    transaction_id: String(order.transactionId || ''),
+    shipping_address: String(order.shippingAddress || ''),
+    tracking_stage: String(order.trackingStage || 'ORDER_PLACED'),
+    courier_name: String(order.courierName || ''),
+    parcel_booking_number: String(order.parcelBookingNumber || ''),
+    courier_note: String(order.courierNote || ''),
+    updated_at: order.updatedAt || new Date().toISOString(),
+  };
+}
+
+async function deleteStudentFromSupabaseAuth(
+  client: SupabaseClient,
+  studentInternalId: string,
+  email?: string,
+  phone?: string
+): Promise<void> {
+  try {
+    const maps = await fetchAllSupabaseAuthUsers(client);
+    const fakeSt = { id: studentInternalId, email, phone };
+    const authEmail = email ? email.trim().toLowerCase() : '';
+    const e164Phone = toE164Phone(phone);
+    const target = findMatchingAuthUser(fakeSt, maps, authEmail, e164Phone);
+    if (target?.id) {
+      await client.auth.admin.deleteUser(target.id);
+      studentAuthUidById.delete(studentInternalId);
+      syncedAuthHashes.delete(studentInternalId);
+    }
+  } catch (err: any) {
+    console.warn('[SupabaseAuth] deleteUser warning:', err?.message || err);
+  }
 }
 
 async function ensureSupabaseMediaBucket(client: SupabaseClient): Promise<void> {
@@ -492,7 +995,11 @@ export async function hydrateAllFromCloud(force = false): Promise<void> {
           .select('key, value_text');
 
         if (stateErr) {
-          lastSyncError = stateErr.message || 'Failed reading uop_app_state from Supabase';
+          const msg = stateErr.message || '';
+          lastSyncError =
+            msg.includes('uop_app_state') || stateErr.code === 'PGRST205'
+              ? 'Supabase-এ টেবিল এখনো তৈরি হয়নি! Supabase SQL Editor-এ গিয়ে supabase/schema.sql পেস্ট করে Run করুন।'
+              : msg || 'Failed reading uop_app_state from Supabase';
           console.warn('[SupabaseSync] uop_app_state read warning:', lastSyncError);
         } else {
           lastSyncError = null;
@@ -609,19 +1116,45 @@ export async function hydrateAllFromCloud(force = false): Promise<void> {
               pulledAny = true;
             }
 
-            const remoteIdSet = new Set(studentRows.map((r: any) => String(r.id || '')));
-            const missingRows = mergedList
-              .filter((st) => st?.id && !remoteIdSet.has(String(st.id)))
+            const remoteById = new Map<string, any>();
+            for (const r of studentRows) {
+              if (r?.id) remoteById.set(String(r.id), r);
+            }
+            const rowsToPush = mergedList
+              .filter((st) => {
+                if (!st?.id) return false;
+                const remote = remoteById.get(String(st.id));
+                if (!remote) return true;
+                const localTs = Date.parse(st.updatedAt || '') || 0;
+                const remoteTs = Date.parse(remote.updated_at || '') || 0;
+                return localTs > remoteTs;
+              })
               .map(mapStudentToSupabaseRow)
               .filter(Boolean);
-            if (missingRows.length > 0) {
-              await supabaseClient.from(STUDENTS_TABLE).upsert(missingRows, { onConflict: 'id' });
+            if (rowsToPush.length > 0) {
+              await supabaseClient.from(STUDENTS_TABLE).upsert(rowsToPush, { onConflict: 'id' });
             }
+
+            await syncAllStudentsToSupabaseAuth(supabaseClient, mergedList);
           }
         } catch (studentsSyncErr: any) {
           console.warn(
             '[SupabaseSync] public.students hydration skipped:',
             studentsSyncErr?.message || studentsSyncErr
+          );
+        }
+
+        // Sync admin accounts to public.admins & Supabase Auth
+        try {
+          const adminPath = resolveInsideDataDir('admin-auth.json');
+          if (adminPath && fs.existsSync(adminPath)) {
+            const adminParsed = JSON.parse(fs.readFileSync(adminPath, 'utf8'));
+            await syncAdminsToSupabaseAuth(supabaseClient, adminParsed);
+          }
+        } catch (adminsSyncErr: any) {
+          console.warn(
+            '[SupabaseSync] public.admins sync skipped:',
+            adminsSyncErr?.message || adminsSyncErr
           );
         }
 
@@ -827,9 +1360,8 @@ async function performSingleUpsert(rel: string): Promise<void> {
       if (rel === 'students-db.json') {
         try {
           const parsed = JSON.parse(content) as { students?: any[] };
-          const rows = Array.isArray(parsed?.students)
-            ? parsed.students.map(mapStudentToSupabaseRow).filter(Boolean)
-            : [];
+          const studentsList = Array.isArray(parsed?.students) ? parsed.students : [];
+          const rows = studentsList.map(mapStudentToSupabaseRow).filter(Boolean);
           if (rows.length > 0) {
             const { error: stErr } = await supabaseClient
               .from(STUDENTS_TABLE)
@@ -838,8 +1370,46 @@ async function performSingleUpsert(rel: string): Promise<void> {
               console.warn('[SupabaseSync] public.students upsert warning:', stErr.message);
             }
           }
+          if (studentsList.length > 0) {
+            await syncAllStudentsToSupabaseAuth(supabaseClient, studentsList);
+          }
         } catch (parseErr: any) {
           console.warn('[SupabaseSync] students-db parse warning:', parseErr?.message || parseErr);
+        }
+      } else if (rel === 'admin-auth.json') {
+        try {
+          const parsed = JSON.parse(content);
+          await syncAdminsToSupabaseAuth(supabaseClient, parsed);
+        } catch (parseErr: any) {
+          console.warn('[SupabaseSync] admin-auth parse warning:', parseErr?.message || parseErr);
+        }
+      } else if (rel === 'books-db.json') {
+        try {
+          const parsed = JSON.parse(content) as { books?: any[]; orders?: any[] };
+          const bookRows = (Array.isArray(parsed?.books) ? parsed.books : [])
+            .map(mapBookToSupabaseRow)
+            .filter(Boolean);
+          if (bookRows.length > 0) {
+            const { error: bkErr } = await supabaseClient
+              .from(BOOKS_TABLE)
+              .upsert(bookRows, { onConflict: 'id' });
+            if (bkErr) {
+              console.warn('[SupabaseSync] public.books upsert warning:', bkErr.message);
+            }
+          }
+          const orderRows = (Array.isArray(parsed?.orders) ? parsed.orders : [])
+            .map(mapBookOrderToSupabaseRow)
+            .filter(Boolean);
+          if (orderRows.length > 0) {
+            const { error: ordErr } = await supabaseClient
+              .from(BOOK_ORDERS_TABLE)
+              .upsert(orderRows, { onConflict: 'id' });
+            if (ordErr) {
+              console.warn('[SupabaseSync] public.book_orders upsert warning:', ordErr.message);
+            }
+          }
+        } catch (parseErr: any) {
+          console.warn('[SupabaseSync] books-db parse warning:', parseErr?.message || parseErr);
         }
       }
 
@@ -1044,13 +1614,31 @@ export async function markStudentDeletedInCloud(studentInternalId: string): Prom
   const supabaseClient = getSupabaseAdminClient();
   if (supabaseClient) {
     try {
+      const { data: existingRow } = await supabaseClient
+        .from(STUDENTS_TABLE)
+        .select('id, student_id, email, phone')
+        .eq('id', studentInternalId)
+        .maybeSingle();
+
+      const updatePayload: Record<string, any> = {
+        is_deleted: true,
+        deleted_at: new Date().toISOString(),
+      };
+      if (existingRow?.student_id && !String(existingRow.student_id).includes('__DEL_')) {
+        updatePayload.student_id = `${existingRow.student_id}__DEL_${Date.now()}`;
+      }
+
       await supabaseClient
         .from(STUDENTS_TABLE)
-        .update({
-          is_deleted: true,
-          deleted_at: new Date().toISOString(),
-        })
+        .update(updatePayload)
         .eq('id', studentInternalId);
+
+      await deleteStudentFromSupabaseAuth(
+        supabaseClient,
+        studentInternalId,
+        existingRow?.email,
+        existingRow?.phone
+      );
     } catch (err: any) {
       console.warn('[SupabaseSync] soft-delete warning:', err?.message || err);
     }

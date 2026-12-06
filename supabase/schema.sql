@@ -1,14 +1,14 @@
--- Unknown Of Physics LMS — Idempotent Supabase PostgreSQL & Storage Schema
--- Run this script once in your Supabase Dashboard -> SQL Editor.
+-- Unknown Of Physics LMS — Complete Idempotent Supabase PostgreSQL & Storage Schema
+-- Run this script in Supabase Dashboard -> SQL Editor -> New Query -> Run
 
--- 1. Key-value state table backing all persistent LMS data, logos, courses, settings, students, exams, payments & auth config
+-- 1. Key-value state table backing LMS settings, OTP gateway config, exams, routines, coupons & auth state
 CREATE TABLE IF NOT EXISTS public.uop_app_state (
   key TEXT PRIMARY KEY,
   value_text TEXT NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Keep updated_at current on every upsert
+-- Shared trigger function to keep updated_at current on every update
 CREATE OR REPLACE FUNCTION public.uop_set_updated_at()
 RETURNS TRIGGER AS $$
 BEGIN
@@ -23,15 +23,14 @@ CREATE TRIGGER trg_uop_app_state_updated_at
   FOR EACH ROW
   EXECUTE FUNCTION public.uop_set_updated_at();
 
--- Enable RLS so anon/public browser keys cannot read or mutate internal app state (service_role bypasses RLS safely on backend)
 ALTER TABLE public.uop_app_state ENABLE ROW LEVEL SECURITY;
 
--- 2. Private storage bucket for uploaded logos, gallery photos, class PDFs, routines & media assets
+-- 2. Private storage bucket for uploaded logos, gallery photos, class PDFs, routines, videos & book PDFs
 INSERT INTO storage.buckets (id, name, public)
 VALUES ('uop-media', 'uop-media', false)
 ON CONFLICT (id) DO NOTHING;
 
--- 3. Dedicated Student Directory Table (ensures student profiles & rolls persist safely in Supabase)
+-- 3. Dedicated Student Directory Table (ensures student profiles, parent numbers & rolls persist safely)
 CREATE TABLE IF NOT EXISTS public.students (
   id TEXT PRIMARY KEY,
   student_id TEXT NOT NULL UNIQUE,
@@ -72,7 +71,95 @@ CREATE TRIGGER trg_students_updated_at
 
 ALTER TABLE public.students ENABLE ROW LEVEL SECURITY;
 
--- 4. Optional Supabase client tables used by enrollmentService.ts
+-- 4. Dedicated Admins Directory Table (mirrored alongside Supabase Auth users)
+CREATE TABLE IF NOT EXISTS public.admins (
+  email TEXT PRIMARY KEY,
+  username TEXT NOT NULL DEFAULT 'admin',
+  phone TEXT NOT NULL DEFAULT '',
+  role TEXT NOT NULL DEFAULT 'FULL_ADMIN',
+  is_primary BOOLEAN NOT NULL DEFAULT false,
+  approved BOOLEAN NOT NULL DEFAULT true,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DROP TRIGGER IF EXISTS trg_admins_updated_at ON public.admins;
+CREATE TRIGGER trg_admins_updated_at
+  BEFORE UPDATE ON public.admins
+  FOR EACH ROW
+  EXECUTE FUNCTION public.uop_set_updated_at();
+
+ALTER TABLE public.admins ENABLE ROW LEVEL SECURITY;
+
+-- 5. Book Shop Catalog Table (E-Books & Hard Copy Books organized by Class)
+CREATE TABLE IF NOT EXISTS public.books (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  author TEXT NOT NULL DEFAULT '',
+  class_category TEXT NOT NULL DEFAULT 'HSC_SCIENCE',
+  format_mode TEXT NOT NULL DEFAULT 'BOTH',
+  original_price_bdt NUMERIC NOT NULL DEFAULT 0,
+  price_bdt NUMERIC NOT NULL DEFAULT 0,
+  discount_percent NUMERIC NOT NULL DEFAULT 0,
+  delivery_fee_bdt NUMERIC NOT NULL DEFAULT 60,
+  cover_image_url TEXT NOT NULL DEFAULT '',
+  has_ebook_pdf BOOLEAN NOT NULL DEFAULT false,
+  in_stock BOOLEAN NOT NULL DEFAULT true,
+  stock_count INTEGER NOT NULL DEFAULT 100,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_books_class_category ON public.books (class_category);
+
+DROP TRIGGER IF EXISTS trg_books_updated_at ON public.books;
+CREATE TRIGGER trg_books_updated_at
+  BEFORE UPDATE ON public.books
+  FOR EACH ROW
+  EXECUTE FUNCTION public.uop_set_updated_at();
+
+ALTER TABLE public.books ENABLE ROW LEVEL SECURITY;
+
+-- 6. Book Orders & Courier Parcel Tracking Table
+CREATE TABLE IF NOT EXISTS public.book_orders (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  student_id TEXT NOT NULL DEFAULT '',
+  book_id TEXT NOT NULL,
+  book_title TEXT NOT NULL DEFAULT '',
+  format TEXT NOT NULL DEFAULT 'HARD_COPY',
+  quantity INTEGER NOT NULL DEFAULT 1,
+  unit_price_bdt NUMERIC NOT NULL DEFAULT 0,
+  discount_bdt NUMERIC NOT NULL DEFAULT 0,
+  delivery_fee_bdt NUMERIC NOT NULL DEFAULT 0,
+  total_payable_bdt NUMERIC NOT NULL DEFAULT 0,
+  coupon_code TEXT,
+  payment_method TEXT NOT NULL DEFAULT 'BKASH',
+  payment_status TEXT NOT NULL DEFAULT 'PENDING',
+  tracking_stage TEXT NOT NULL DEFAULT 'ORDER_PLACED',
+  courier_name TEXT NOT NULL DEFAULT '',
+  parcel_booking_number TEXT NOT NULL DEFAULT '',
+  receiver_name TEXT NOT NULL DEFAULT '',
+  receiver_phone TEXT NOT NULL DEFAULT '',
+  delivery_address TEXT NOT NULL DEFAULT '',
+  district TEXT NOT NULL DEFAULT '',
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_book_orders_user_id ON public.book_orders (user_id);
+CREATE INDEX IF NOT EXISTS idx_book_orders_book_id ON public.book_orders (book_id);
+
+DROP TRIGGER IF EXISTS trg_book_orders_updated_at ON public.book_orders;
+CREATE TRIGGER trg_book_orders_updated_at
+  BEFORE UPDATE ON public.book_orders
+  FOR EACH ROW
+  EXECUTE FUNCTION public.uop_set_updated_at();
+
+ALTER TABLE public.book_orders ENABLE ROW LEVEL SECURITY;
+
+-- 7. Optional Supabase client tables used by enrollmentService.ts
 CREATE TABLE IF NOT EXISTS public.enrollments (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL,
